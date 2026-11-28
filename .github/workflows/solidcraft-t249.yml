@@ -1,0 +1,119 @@
+name: SolidCraft Test 249 - PR 16310 Git conflict preview
+on:
+  push:
+    branches:
+      - tests/solidcraft-t249
+    paths:
+      - .github/workflows/solidcraft-t249.yml
+permissions:
+  contents: read
+jobs:
+  git-conflict-preview:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t249'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PR_HEAD: "0f02cb00dc4d7255b936985bc92ac930c9c0c9f8"
+      BASE: "3137754fcad295bbfc02c8325390a1a583380fba"
+      BUNDLE_COMMIT: "537108070330db038e96d9d7f4eb890b5eb5ff58"
+      PATCH_SHA: "0fc7b07fdfca6c916038504df0b8d503849cac95a8f56620192cbb4b2eeaac01"
+      PINNED_MAIN: "10bf953a9c0c6a9d55b0851553e8592774c260f2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact previously tested product
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t249-evidence"
+          mkdir -p "$out"
+          test "$(git rev-parse HEAD^)" = "$BUNDLE_COMMIT"
+          test "$(git rev-parse HEAD^^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/solidcraft-t249.yml"
+          test "$(git diff --name-only HEAD^^ HEAD^)" = ".github/test-data/pr16310-t247/bundle.json"
+          cp .github/test-data/pr16310-t247/bundle.json "$out/bundle.json"
+          git switch --detach "$PR_HEAD"
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test -z "$(git status --porcelain)"
+          python3 - "$out" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          b = json.loads((out / "bundle.json").read_text())
+          p = b["patch"].encode("utf-8")
+          m = b["manifest"]
+          assert m["head"] == os.environ["PR_HEAD"]
+          assert m["base"] == os.environ["BASE"]
+          assert len(m["files"]) == 10 and len(p) == 101064
+          assert hashlib.sha256(p).hexdigest() == b["patch_sha256"] == os.environ["PATCH_SHA"]
+          (out / "expected.patch").write_bytes(p)
+          (out / "manifest.json").write_text(json.dumps(m, indent=2) + "\n")
+          PY
+          git apply --check --binary "$out/expected.patch"
+          git apply --binary "$out/expected.patch"
+          git -c core.abbrev=10 diff --abbrev=10 --binary --no-ext-diff --no-textconv HEAD > "$out/before.patch"
+          cmp "$out/expected.patch" "$out/before.patch"
+          python3 - "$out" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          m = json.loads((out / "manifest.json").read_text())
+          entries = m["files"]
+          changed = set(filter(None, subprocess.check_output(
+              ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD"]).decode().split("\0")))
+          assert changed == {f["path"] for f in entries}
+          assert not subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"])
+          for f in entries:
+              p = pathlib.Path(f["path"])
+              if f.get("deleted"):
+                  assert not p.exists() and not p.is_symlink(), f["path"]
+              else:
+                  assert hashlib.sha256(p.read_bytes()).hexdigest() == f["sha256"], f["path"]
+          print("PASS: exact product patch and 10 changed paths")
+          PY
+          printf 'HEAD=%s\nBASE=%s\nPATCH_SHA=%s\n' "$PR_HEAD" "$BASE" "$PATCH_SHA" | tee "$out/source.txt"
+
+      - name: Preview merge against pinned upstream main
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t249-evidence"
+          git --version | tee "$out/git-version.txt"
+          git fetch --no-tags --no-write-fetch-head https://github.com/tangency-labs/solidcraft.git "$PINNED_MAIN"
+          test "$(git merge-base "$PR_HEAD" "$PINNED_MAIN")" = "$BASE"
+          git -c core.abbrev=10 diff --abbrev=10 --binary --no-ext-diff --no-textconv HEAD | cmp "$out/expected.patch" -
+          git add -u
+          git -c core.abbrev=10 diff --cached --abbrev=10 --binary --no-ext-diff --no-textconv HEAD | cmp "$out/expected.patch" -
+          tree="$(git write-tree)"
+          preview="$(printf 'Private merge preview only\n' | git -c user.name='CI merge preview' -c user.email='preview@localhost' commit-tree "$tree" -p "$PR_HEAD")"
+          printf 'MAIN=%s\nTREE=%s\nPREVIEW_COMMIT=%s\n' "$PINNED_MAIN" "$tree" "$preview" | tee -a "$out/source.txt"
+          rc=0
+          git merge-tree --write-tree "$PINNED_MAIN" "$preview" > "$out/merge-tree.txt" 2> "$out/merge-tree.stderr.txt" || rc=$?
+          cat "$out/merge-tree.txt" "$out/merge-tree.stderr.txt"
+          printf 'merge-tree exit code: %s\n' "$rc" | tee "$out/exit-codes.txt"
+          git -c core.abbrev=10 diff --cached --abbrev=10 --binary --no-ext-diff --no-textconv HEAD > "$out/after.patch"
+          cmp "$out/expected.patch" "$out/after.patch"
+          git diff --quiet
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test -z "$(git ls-files --others --exclude-standard)"
+          case "$rc" in
+            0) echo 'MERGE_PREVIEW clean' | tee "$out/result.txt" ;;
+            1) echo 'MERGE_PREVIEW conflicts' | tee "$out/result.txt"; exit 1 ;;
+            *) echo 'MERGE_PREVIEW infrastructure error' | tee "$out/result.txt"; exit "$rc" ;;
+          esac
+          echo 'PASS exact product unchanged; no build, no software test, no PR write'
+      - name: Hash available evidence
+        if: always()
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/t249-evidence"
+          mkdir -p "$out"
+          cd "$out"
+          find . -maxdepth 1 -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 -r sha256sum > checksums.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: T249-PR16310-merge-evidence
+          path: ${{ runner.temp }}/t249-evidence/
+          retention-days: 7
+          if-no-files-found: error
