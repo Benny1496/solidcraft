@@ -1,0 +1,570 @@
+name: SolidCraft Test 251 - PR 16310 integrated drawing regression and native GUI
+on:
+  push:
+    branches:
+      - tests/solidcraft-t251
+    paths:
+      - .github/workflows/solidcraft-t251.yml
+permissions:
+  contents: read
+jobs:
+  drawing-regression:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t251'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PR_HEAD: "0f02cb00dc4d7255b936985bc92ac930c9c0c9f8"
+      BASE: "3137754fcad295bbfc02c8325390a1a583380fba"
+      BUNDLE_COMMIT: "537108070330db038e96d9d7f4eb890b5eb5ff58"
+      PATCH_SHA: "0fc7b07fdfca6c916038504df0b8d503849cac95a8f56620192cbb4b2eeaac01"
+      RUST_MIN_STACK: "8388608"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: "1"
+      VIEWPORT_TEST_GPU: software
+      VIEWPORT_TEST_REQUIRE_GPU: "1"
+      PINNED_MAIN: "10bf953a9c0c6a9d55b0851553e8592774c260f2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact previously tested product
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          mkdir -p "$out"
+          test "$(git rev-parse HEAD^)" = "$BUNDLE_COMMIT"
+          test "$(git rev-parse HEAD^^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/solidcraft-t251.yml"
+          test "$(git diff --name-only HEAD^^ HEAD^)" = ".github/test-data/pr16310-t247/bundle.json"
+          cp .github/test-data/pr16310-t247/bundle.json "$out/bundle.json"
+          git switch --detach "$PR_HEAD"
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test -z "$(git status --porcelain)"
+          python3 - "$out" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          b = json.loads((out / "bundle.json").read_text())
+          p = b["patch"].encode("utf-8")
+          m = b["manifest"]
+          assert m["head"] == os.environ["PR_HEAD"]
+          assert m["base"] == os.environ["BASE"]
+          assert len(m["files"]) == 10 and len(p) == 101064
+          assert hashlib.sha256(p).hexdigest() == b["patch_sha256"] == os.environ["PATCH_SHA"]
+          (out / "expected.patch").write_bytes(p)
+          (out / "manifest.json").write_text(json.dumps(m, indent=2) + "\n")
+          PY
+          git apply --check --binary "$out/expected.patch"
+          git apply --binary "$out/expected.patch"
+          git -c core.abbrev=10 diff --abbrev=10 --binary --no-ext-diff --no-textconv HEAD > "$out/before.patch"
+          cmp "$out/expected.patch" "$out/before.patch"
+          python3 - "$out" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          m = json.loads((out / "manifest.json").read_text())
+          entries = m["files"]
+          changed = set(filter(None, subprocess.check_output(
+              ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD"]).decode().split("\0")))
+          assert changed == {f["path"] for f in entries}
+          assert not subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"])
+          for f in entries:
+              p = pathlib.Path(f["path"])
+              if f.get("deleted"):
+                  assert not p.exists() and not p.is_symlink(), f["path"]
+              else:
+                  assert hashlib.sha256(p.read_bytes()).hexdigest() == f["sha256"], f["path"]
+          print("PASS: exact product patch and 10 changed paths")
+          PY
+          printf 'HEAD=%s\nBASE=%s\nPATCH_SHA=%s\n' "$PR_HEAD" "$BASE" "$PATCH_SHA" | tee "$out/source.txt"
+
+      - name: Reproduce conflict and validate the prepared resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          git --version | tee "$out/git-version.txt"
+          git fetch --no-tags --no-write-fetch-head https://github.com/tangency-labs/solidcraft.git "$PINNED_MAIN"
+          test "$(git merge-base "$PR_HEAD" "$PINNED_MAIN")" = "$BASE"
+          git add -u
+          git -c core.abbrev=10 diff --cached --abbrev=10 --binary --no-ext-diff --no-textconv HEAD | cmp "$out/expected.patch" -
+          tree="$(git write-tree)"
+          test "$tree" = "4e88f84b396bbf29c39cf7e73b92e0d40a68f2b3"
+          product="$(printf 'Ephemeral product for merge verification\n' | git -c user.name='CI merge preview' -c user.email='preview@localhost' commit-tree "$tree" -p "$PR_HEAD")"
+          printf 'MAIN=%s\nPRODUCT_TREE=%s\nPRODUCT_COMMIT=%s\n' "$PINNED_MAIN" "$tree" "$product" | tee -a "$out/source.txt"
+          export PRODUCT_COMMIT="$product"
+          rc=0
+          git merge-tree --write-tree "$PINNED_MAIN" "$product" > "$out/merge-tree.txt" 2> "$out/merge-tree.stderr.txt" || rc=$?
+          cat "$out/merge-tree.txt" "$out/merge-tree.stderr.txt"
+          test "$rc" -eq 1
+          auto_tree="$(head -n 1 "$out/merge-tree.txt")"
+          git cat-file -e "$auto_tree^{tree}"
+          export AUTO_TREE="$auto_tree"
+          git switch --detach "$product"
+          test -z "$(git status --porcelain)"
+          git switch --detach "$PINNED_MAIN"
+          test -z "$(git status --porcelain)"
+          rc=0
+          git -c user.name='CI merge preview' -c user.email='preview@localhost' -c core.hooksPath=/dev/null -c rerere.enabled=false -c merge.conflictStyle=diff3 merge --no-commit --no-ff "$product" > "$out/merge.log" 2>&1 || rc=$?
+          cat "$out/merge.log"
+          test "$rc" -eq 1
+          test "$(git rev-parse MERGE_HEAD)" = "$product"
+          test "$(git rev-parse HEAD)" = "$PINNED_MAIN"
+          git ls-files -u > "$out/conflict-stages.txt"
+          python3 - "$out" <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+          path = "crates/ui-egui/src/drawing_workspace.rs"
+          expected = {1: "54baad5bac9329aa34acfef9795547a1a67da468",
+                      2: "18f411d28b1b91bc9b452bdaf94de9cde2dbdac5",
+                      3: "b751e59546e66a76948065dac545d9e8c50d40c8"}
+          actual = {}
+          for entry in git("ls-files", "-u", "-z").split(b"\0"):
+              if not entry:
+                  continue
+              meta, name = entry.split(b"\t", 1)
+              mode, sha, stage = meta.decode().split()
+              assert name.decode() == path and mode == "100644", entry
+              actual[int(stage)] = sha
+          assert actual == expected, actual
+          print("PASS: exact three conflict stages from T249; no other conflicts")
+          f = pathlib.Path(path)
+          raw = f.read_bytes()
+          (out / "conflicted-workspace.rs").write_bytes(raw)
+          start_marker = b"pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {"
+          end_marker = b"const SHEETS_VISIBILITY: [(&str, &str); 4] = ["
+          assert raw.count(start_marker) == raw.count(end_marker) == 1
+          start = raw.index(start_marker)
+          end = raw.index(end_marker, start)
+          region = raw[start:end]
+          # The actual merge may put its first marker inside the function;
+          # require all conflict markers to be inside this exact region.
+          marker = re.compile(rb"(?m)^(?:<{7} |[|]{7} |={7}$|>{7} )")
+          assert marker.search(region), "expected actual conflict markers"
+          assert not marker.search(raw[:start] + raw[end:]), "unexpected conflict outside show"
+          replacement = "pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {\n    follow_selection(app);\n    if !crate::drawing_sheet_page::show(app, ui) {\n        show_setup(app, ui);\n    }\n    show_attention_overlay(app, ui);\n}\n\n/// The page that makes a drawing, filling `ui`: shown while no drawing is open.\npub(crate) fn show_setup(app: &mut SolveApp, ui: &mut egui::Ui) {\n    let rect = ui.max_rect();\n    app.viewport.rect = Some(rect);\n    let t = Tokens::get();\n    ui.painter().rect_filled(rect, 0.0, t.viewport_top);\n    let bounds = crate::shell::workspace_content(app, rect);\n    first_sheet::show(app, ui, bounds);\n}\n\npub(crate) fn show_attention_overlay(app: &mut SolveApp, ui: &mut egui::Ui) {\n    // D07: status belongs to the sheet workspace, not the Browser tree.\n    // Keep the repair UI and its engine command path in the same overlay.\n    if app.session.drawing(\"drawing.inspect\").is_ok() {\n        let rect = ui.max_rect();\n        refresh_status_if_needed(app);\n        let ctx = ui.ctx().clone();\n        let container = Container::new(&ctx, Surface::ViewportStatus);\n        let frame = container.frame(&ctx, Tokens::get().panel, crate::frame::Side::Left).inner_margin(4);\n        container\n            .area(egui::Id::unique(\"drawing_attention_overlay\"))\n            .fixed_pos(egui::pos2(rect.center().x, rect.top() + 12.0))\n            .pivot(egui::Align2::CENTER_TOP)\n            .order(egui::Order::Foreground)\n            .show(&ctx, |ui| {\n                Container::show_backing(ui, frame, |ui| {\n                    ui.set_max_width(360.0);\n                    let open_id = egui::Id::unique(\"drawing_attention_expanded\");\n                    let open = ui.ctx().data(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);\n                    let label = if let Some(error) = &app.drawing_workspace.status_error {\n                        solidcraft_ui_text::format(\"ui.drawing_attention.status_error\", &[(\"error\", error)])\n                    } else if let Some(snapshot) = app.drawing_workspace.status_controller.snapshot() {\n                        crate::drawing_attention_card::summary(snapshot)\n                    } else {\n                        solidcraft_ui_text::tr(\"ui.drawing_attention.other\").to_owned()\n                    };\n                    if ui_kit::button(ui, &label, ui_kit::Button::Normal).clicked() {\n                        ui.ctx().data_mut(|data| data.insert_temp(open_id, !open));\n                    }\n                    if open {\n                        browser::show_attention(app, ui);\n                    }\n                });\n            });\n    }\n}\n\n".encode("utf-8")
+          candidate = raw[:start] + replacement + raw[end:]
+          blob = hashlib.sha1(b"blob " + str(len(candidate)).encode() + b"\0" + candidate).hexdigest()
+          assert blob == "66d07a11614de995108054e02e2e74a650474982", ("candidate differs", blob)
+          assert not marker.search(candidate)
+          f.write_bytes(candidate)
+          (out / "resolved-workspace.rs").write_bytes(candidate)
+          (out / "conflict-region.txt").write_bytes(region)
+          (out / "resolved-region.txt").write_bytes(replacement)
+          print("PASS: only expected region replaced; entire resulting file matches reviewed draft")
+          PY
+          git add -- crates/ui-egui/src/drawing_workspace.rs
+          test -z "$(git ls-files -u)"
+          test "$(git hash-object crates/ui-egui/src/drawing_workspace.rs)" = "66d07a11614de995108054e02e2e74a650474982"
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          merged="$(git write-tree)"
+          export MERGED_TREE="$merged"
+          python3 - "$out" <<'PY'
+          import json, os, pathlib, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          def paths(a,b):
+              raw=subprocess.check_output(["git","diff","--no-renames","--name-only","-z",a,b])
+              return {x.decode() for x in raw.split(b"\0") if x}
+          base,main,product,merged,auto = (os.environ[k] for k in ("BASE","PINNED_MAIN","PRODUCT_COMMIT","MERGED_TREE","AUTO_TREE"))
+          path="crates/ui-egui/src/drawing_workspace.rs"
+          prod_paths=paths(base,product)
+          up_paths=paths(base,main)
+          from_main=paths(main,merged)
+          from_prod=paths(product,merged)
+          changed_auto=paths(auto,merged)
+          assert len(prod_paths)==12, prod_paths
+          assert changed_auto=={path}, changed_auto
+          assert from_main==prod_paths, (from_main,prod_paths)
+          assert from_prod <= up_paths, from_prod-up_paths
+          assert (up_paths-prod_paths) <= from_prod, (up_paths-prod_paths)-from_prod
+          data={"product_paths":sorted(prod_paths),"upstream_changed_count":len(up_paths),
+                "overlap":sorted(prod_paths & up_paths),"merged_vs_main":sorted(from_main),
+                "merged_vs_product_count":len(from_prod),"changed_from_git_auto_tree":sorted(changed_auto),
+                "main_only_paths_preserved":len(up_paths-prod_paths),"product_only_paths_preserved":len(prod_paths-up_paths)}
+          (out/"preservation.json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(data,indent=2))
+          print("PASS: all nonconflicting Git merge output preserved, no extra product paths")
+          PY
+          git diff --binary --no-ext-diff --no-textconv "$PINNED_MAIN" "$merged" > "$out/merged-vs-main.patch"
+          git diff --binary --no-ext-diff --no-textconv "$product" "$merged" > "$out/merged-vs-product.patch"
+          git diff --binary --no-ext-diff --no-textconv "$auto_tree" "$merged" > "$out/only-conflict-resolution.patch"
+          git diff --check "$PINNED_MAIN" "$merged"
+          printf 'MERGED_TREE=%s\nAUTO_TREE=%s\n' "$merged" "$auto_tree" | tee -a "$out/source.txt"
+          test "$merged" = "339f0d0d02e5bdca949bffffe19528beda68e980"
+          printf 'PASS: exact T250 integration tree reconstructed\n' | tee "$out/result.txt"
+          integrated="$(printf 'Ephemeral integrated product for regression\n' | git -c user.name='CI integration' -c user.email='preview@localhost' commit-tree "$merged" -p "$product" -p "$PINNED_MAIN")"
+          git merge --quit
+          git switch --detach "$integrated"
+          test "$(git rev-parse HEAD^{tree})" = "$merged"
+          test -z "$(git status --porcelain)"
+          printf 'INTEGRATED_COMMIT=%s\n' "$integrated" | tee -a "$out/source.txt"
+          echo "INTEGRATED_COMMIT=$integrated" >> "$GITHUB_ENV"
+      - name: Install native dependencies and size build concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libudev-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libasound2-dev pkg-config xvfb xauth dbus-x11 at-spi2-core python3-pyatspi libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libgl1-mesa-dri openbox
+          mkdir -m 700 "$RUNNER_TEMP/t251-runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t251-runtime" >> "$GITHUB_ENV"
+          bash scripts/ci/build-jobs.sh
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        continue-on-error: true
+        with:
+          key: native-tests
+          save-if: false
+      - name: Verify the integrated tree and check formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          test "$(git rev-parse HEAD)" = "$INTEGRATED_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = "339f0d0d02e5bdca949bffffe19528beda68e980"
+          test -z "$(git status --porcelain)"
+          { uname -a; cat /etc/os-release; rustc --version; cargo --version; cargo nextest --version; free -h; df -h .; } > "$out/environment.txt"
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+      - name: Run existing affected drawing tests and grade fresh JUnit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          junit="$CARGO_TARGET_DIR/nextest/ci/junit.xml"
+          test "$(git rev-parse HEAD^{tree})" = "339f0d0d02e5bdca949bffffe19528beda68e980"
+          test -z "$(git status --porcelain)"
+          if [ -e "$junit" ]; then
+            test -f "$junit" && test ! -L "$junit"
+            mv "$junit" "$out/prior-junit.xml"
+          fi
+          filter='package(=solidcraft-ui-egui) & test(/^drawing_(workspace|sheet_page|attention_card|dimension_status|dimension_repair|repair_ui|status_engine|status_controller)::/)'
+          printf '%s\n' "$filter" > "$out/test-filter.txt"
+          rc=0
+          cargo nextest run -p solidcraft-ui-egui --lib --cargo-profile ci --locked --profile ci --ignore-default-filter --no-tests=fail --no-fail-fast --retries 0 -E "$filter" 2>&1 | tee "$out/nextest.log" || rc=$?
+          printf 'Nextest exit code: %s\n' "$rc" | tee "$out/test-exit-codes.txt"
+          case "$rc" in 0|100) ;; *) exit "$rc";; esac
+          test -s "$junit"
+          cp "$junit" "$out/junit.xml"
+          python3 - "$out/junit.xml" <<'PY'
+          import json, pathlib, sys, xml.etree.ElementTree as ET
+          path=pathlib.Path(sys.argv[1])
+          cases=list(ET.parse(path).iter("testcase"))
+          active=[c for c in cases if c.find("skipped") is None]
+          assert active, "no executed tests"
+          names={c.get("name") for c in active}
+          required={
+              "drawing_workspace::tests::the_drawing_picker_opens_another_drawing_and_makes_a_new_one",
+              "drawing_workspace::tests::drawing_status_refresh_key_tracks_scene_progress_and_drawing_edits",
+              "drawing_workspace::repair_through_the_browser::repair_lost_bore_through_visible_buttons_review_confirm_and_undo",
+              "drawing_dimension_status::tests::w23a_deleted_bore_is_reported_by_real_engine_and_ui_adapter",
+              "drawing_repair_ui::tests::candidate_labels_are_readable_without_changing_payload",
+              "drawing_dimension_repair::tests::path_values_are_allowed_and_numeric_slots_are_numbers",
+          }
+          assert required <= names, ("required test missing", sorted(required-names))
+          modules=("drawing_workspace","drawing_sheet_page","drawing_attention_card","drawing_dimension_status","drawing_dimension_repair","drawing_repair_ui","drawing_status_engine","drawing_status_controller")
+          for case in active:
+              assert "solidcraft-ui-egui" in case.get("classname",""), case.attrib
+              assert case.get("name","").split("::")[0] in modules, case.attrib
+          failures=[c.get("name") for c in active if c.find("failure") is not None or c.find("error") is not None]
+          data={"selected":len(cases),"executed":len(active),"passed":len(active)-len(failures),"failed":failures,"skipped":len(cases)-len(active),"required":sorted(required)}
+          (path.parent/"junit-summary.json").write_text(json.dumps(data,indent=2)+"\n")
+          print(json.dumps(data,indent=2))
+          PY
+          grade=0
+          cargo xtask known-failing --junit "$junit" 2>&1 | tee "$out/known-failing.log" || grade=$?
+          printf 'Known-Failing exit code: %s\n' "$grade" | tee -a "$out/test-exit-codes.txt"
+          test "$rc" -eq 0
+          test "$grade" -eq 0
+          test "$(git rev-parse HEAD)" = "$INTEGRATED_COMMIT"
+          test -z "$(git status --porcelain)"
+      - name: Build unmodified integrated native application
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          test "$(git rev-parse HEAD^{tree})" = "339f0d0d02e5bdca949bffffe19528beda68e980"
+          test -z "$(git status --porcelain)"
+          cargo build --profile ci --locked -p solidcraft 2>&1 | tee "$out/native-build.log"
+          test -x target/ci/solidcraft
+          sha="$(sha256sum target/ci/solidcraft | cut -d ' ' -f1)"
+          echo "$sha" > "$out/native-binary.sha256"
+          echo "SC_GUI_BINARY_SHA=$sha" >> "$GITHUB_ENV"
+          test -z "$(git status --porcelain)"
+      - name: Prepare the external native GUI driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/t251-native.py" <<'PY'
+          #!/usr/bin/env python3
+          """Native drawing repair flow on the verified T250 integration tree."""
+          import os, sys, pathlib as P, subprocess as S, json, hashlib, socket, struct, time, secrets, tempfile, shutil
+          repo=P.Path(os.environ["GITHUB_WORKSPACE"])
+          expected_tree="339f0d0d02e5bdca949bffffe19528beda68e980"
+          def require(ok,msg):
+              if not ok: raise RuntimeError(msg)
+          def git(*a): return S.check_output(["git","-C",str(repo),*a],env=dict(os.environ,GIT_OPTIONAL_LOCKS="0"))
+          def state():
+              return (git("rev-parse","HEAD").decode().strip(),git("rev-parse","HEAD^{tree}").decode().strip(),git("status","--porcelain=v1"),git("show-ref"))
+          before=state()
+          require(before[1]==expected_tree and not before[2],"integrated product tree differs or checkout is dirty")
+          require(sys.argv[1:]==["--run"],"use --run")
+          binary=repo/"target/ci/solidcraft"
+          out=P.Path(os.environ["SC_GUI_OUTPUT"])
+          width=int(os.environ["SC_GUI_WIDTH"])
+          height=int(os.environ["SC_GUI_HEIGHT"])
+          require((width,height) in ((1280,720),(1024,640)),"unexpected window size")
+          out.mkdir(mode=0o700)
+          require(binary.is_file() and os.access(binary,os.X_OK),"native executable missing")
+          require(hashlib.file_digest(binary.open("rb"),"sha256").hexdigest()==os.environ["SC_GUI_BINARY_SHA"],"native executable differs from freshly built binary")
+          out.chmod(0o700)
+          print("Evidence:",out,flush=True)
+          (out/"binary.sha256").write_text(hashlib.file_digest(binary.open("rb"),"sha256").hexdigest()+"\n")
+          env=dict({k:v for k,v in os.environ.items() if k in ("PATH","HOME","USER","LOGNAME","LD_LIBRARY_PATH","LANG","LC_ALL","RUSTUP_HOME")},CARGO_TARGET_DIR=str(repo/"target"),CARGO_BUILD_JOBS="1",CARGO_INCREMENTAL="0",LANG="C.UTF-8",LIBGL_ALWAYS_SOFTWARE="1",XDG_CONFIG_HOME=str(out/"config"),XDG_DATA_HOME=str(out/"data"),XDG_CACHE_HOME=str(out/"cache"),SOLIDCRAFT_CONTROL_DIR=str(out/"control"),SOLIDCRAFT_CONTROL_TOKEN=secrets.token_hex(32))
+          for key in ("XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","SOLIDCRAFT_CONTROL_DIR"): P.Path(env[key]).mkdir(mode=0o700)
+          env["XDG_RUNTIME_DIR"]=str(out/"runtime");P.Path(env["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
+          # Generate Xauthority without installing xauth. No TCP display listener.
+          display=next((n for n in range(90,110) if not P.Path(f"/tmp/.X{n}-lock").exists() and not P.Path(f"/tmp/.X11-unix/X{n}").exists()),None)
+          require(display is not None,"no free display")
+          auth=out/"Xauthority"
+          fields=[b"",str(display).encode(),b"MIT-MAGIC-COOKIE-1",secrets.token_bytes(16)]
+          auth.write_bytes(struct.pack(">H",65535)+b"".join(struct.pack(">H",len(x))+x for x in fields));auth.chmod(0o600)
+          env.update(DISPLAY=f":{display}",XAUTHORITY=str(auth))
+          with socket.socket() as sock:
+              sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+          processes=[]; files=[]
+          def spawn(args,log):
+              f=(out/log).open("wb");files.append(f)
+              proc=S.Popen(args,cwd=repo,env=env,stdout=f,stderr=S.STDOUT);processes.append(proc);return proc
+          def call(method,params=None):
+              with socket.create_connection(("127.0.0.1",port),timeout=120) as s:
+                  s.settimeout(120)
+                  s.sendall((json.dumps({"id":1,"method":method,"params":params or {},"token":env["SOLIDCRAFT_CONTROL_TOKEN"]})+"\n").encode())
+                  reply=json.loads(s.makefile("rb").readline())
+              with (out/"control.jsonl").open("a") as f: f.write(json.dumps({"method":method,"params":params or {},"reply":reply})+"\n")
+              require(reply.get("ok"),method+": "+str(reply.get("error")))
+              return reply.get("result")
+          def engine(command,params=None): return call("engine.execute",{"command":command,"params":params or {}})
+          def shot(name):
+              p=out/(name+".png");call("ui.screenshot",{"path":str(p)})
+              b=p.read_bytes()
+              require(b[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",b[16:24])==(width,height),"unexpected screenshot dimensions")
+              print("SCREENSHOT:",p.name,flush=True)
+          def handles(): return call("ui.handles",{"prefix":""})
+          def find(predicate,description):
+              previous=None; stable=0
+              for _ in range(80):
+                  hits=[h for h in handles() if predicate(h["name"])]
+                  if len(hits)==1:
+                      h=hits[0]; key=(h["name"],round(h["x"],1),round(h["y"],1))
+                      stable=stable+1 if key==previous else 1
+                      previous=key
+                      if stable>=4:
+                          require(0<=h["x"]<width and 0<=h["y"]<height,"clipped visible control: "+description)
+                          return h
+                  else:
+                      previous=None;stable=0
+                  time.sleep(.25)
+              raise RuntimeError("no unique visible control: "+description)
+          def button(label): return find(lambda n:n.startswith("dialog:button:") and n.endswith(":"+label),label)
+          def click(h):
+              if "name" in h:
+                  h=find(lambda n:n==h["name"],h["name"])
+              require(0<=h["x"]<width and 0<=h["y"]<height,"clipped control")
+              call("ui.click",{"x":h["x"],"y":h["y"]});time.sleep(.5)
+              # Synchronize with a presented frame, then let find() wait for stable handles.
+              frame=out/"_after_click.png"
+              call("ui.screenshot",{"path":str(frame)})
+          def badge(count): 
+              h=button("All current" if count==0 else f"{count} need attention")
+              require(width/4<h["x"]<3*width/4 and 0<=h["y"]<height/2,"status outside upper central area")
+              return h
+          def repair(): return find(lambda n:n.startswith("dialog:button:") and ":Repair " in n,"repair")
+          def inspect(): return engine("drawing.dimension.inspect",{"dimension":dim})
+          def evidence(name):
+              s=engine("drawing.status");i=inspect()
+              (out/(name+".json")).write_text(json.dumps({"status":s,"inspection":i},indent=2))
+              return i
+          def lost_unchanged():
+              i=inspect();require(i["status"]=="lost" and i["record"]==lost["record"],"review/cancel mutated dimension")
+          try:
+              print("PHASE: use native executable built from exact T250 integration on GitHub",flush=True)
+              require(binary.is_file() and os.access(binary,os.X_OK),"existing binary missing")
+              require(state()==before,"product state changed")
+              x=spawn(["Xvfb",env["DISPLAY"],"-screen","0","1600x1000x24","-nolisten","tcp","-auth",str(auth)],"xvfb.log")
+              time.sleep(2);require(x.poll() is None,"Xvfb exited")
+              wm=spawn(["openbox"],"wm.log")
+              time.sleep(1)
+              app=spawn([str(binary),"--control",str(port)],"app.log")
+              for _ in range(120):
+                  require(app.poll() is None,"native app exited; see app.log")
+                  try:
+                      if call("ui.inspect").get("viewport"):break
+                  except (OSError,ValueError,RuntimeError):pass
+                  time.sleep(1)
+              else: raise RuntimeError("control unavailable")
+              call("ui.agent_cursor",{"show":False});call("ui.home",{"open":False})
+              call("ui.prefs",{"language":"en"});call("ui.resize",{"width":width,"height":height})
+              time.sleep(2)
+              # Dismiss only the known usage-statistics toast, not the consent settings.
+              if any(h["name"]=="toast:usage_stats:close" for h in handles()):
+                  click(find(lambda n:n=="toast:usage_stats:close","usage statistics toast close"))
+              for step in json.loads((repo/"examples/acceptance/drawing_m2.json").read_text())["commands"]:
+                  result=engine(step["command"],step["params"])
+              view=result["view"];drawing=engine("drawing.inspect")["id"]
+              added=engine("drawing.dimension.add",{"view":view,"kind":{"radial":{"edge":[25,20,20]}}})
+              dim=added["dimension"];require(added["status"]=="ok","initial dimension not ok")
+              call("ui.workspace",{"workspace":"drawing"});time.sleep(2)
+              evidence("01_intact");badge(0);shot("01_intact")
+              engine("drawing.close");call("ui.workspace",{"workspace":"design"})
+              engine("solid.fillet",{"body":"Plate","radius":1,"edges":[[25,20,20]]})
+              engine("drawing.open",{"drawing":drawing});call("ui.workspace",{"workspace":"drawing"});time.sleep(2)
+              lost=evidence("02_lost");require(lost["status"]=="lost" and lost["candidates"],"lost case not reproduced")
+              badge(1);shot("02_lost");click(badge(1));repair();shot("03_status")
+              click(badge(1))
+              # A click acknowledgement does not mean the next frame has been published.
+              # Require a presented screenshot and stable absence of the repair action.
+              shot("03_closed")
+              closed=0
+              for _ in range(80):
+                  visible=handles()
+                  absent=not any(":Repair " in h["name"] for h in visible if h["name"].startswith("dialog:button:"))
+                  closed=closed+1 if absent else 0
+                  if closed>=4:break
+                  time.sleep(.25)
+              else:raise RuntimeError("card did not close after waiting for fresh frames")
+              badge(1);shot("03_closed")
+              require((out/"03_closed.png").read_bytes()!=(out/"03_status.png").read_bytes(),"closed frame equals open frame")
+              print("PASS: status card closed and fresh frame verified",flush=True)
+              click(badge(1));click(repair());button("Review repair");shot("04_candidates")
+              # Default candidate review is a real UI click; never guess dropdown coordinates.
+              click(button("Review repair"));button("Confirm repair");lost_unchanged();shot("05_review")
+              click(button("Cancel repair"));lost_unchanged();shot("06_cancel")
+              # Capture an engine-validated expected replacement in this scratch document only.
+              engine("drawing.dimension.repair",{"dimension":dim,"slot":"edge","pick":{"edge":[25,20,19]}})
+              expected_record=inspect();require(expected_record["status"]=="ok" and expected_record["text"]=="Ø10.00","expected replacement invalid")
+              engine("edit.undo");lost_unchanged()
+              # Resolve exact candidate via the engine in this disposable document; undo every successful probe.
+              compatible=[(i,pick) for i,pick in enumerate(lost["candidates"]) if set(pick)=={"edge"}]
+              matching=[]
+              for i,pick in compatible:
+                  try:
+                      engine("drawing.dimension.repair",{"dimension":dim,"slot":"edge","pick":pick})
+                  except RuntimeError:
+                      lost_unchanged()
+                      continue
+                  probe=inspect()
+                  if probe["status"]=="ok" and probe.get("text")=="Ø10.00" and probe["record"]["kind"]==expected_record["record"]["kind"]:
+                      matching.append((i,pick))
+                  engine("edit.undo");lost_unchanged()
+              require(len(matching)==1,"engine did not identify one exact candidate")
+              index,pick=matching[0]
+              edge=pick["edge"]
+              label=f'Candidate {index+1} · Edge {edge["index"]+1} of {edge["body"]}'
+              print("Engine-validated target:",label,flush=True)
+              (out/"expected_candidate.json").write_text(json.dumps({"index":index,"pick":pick,"label":label,"expected":expected_record},indent=2))
+              click(repair());button("Review repair");shot("07_before_selection")
+              # The kit publishes bare combo geometry as dialog:<row tag>. Identify it by
+              # its actual position between the two known repair actions, never guessed pixels.
+              previous=None;stable=0
+              for _ in range(80):
+                  hs=handles()
+                  upper=[h for h in hs if h["name"].endswith(":Use selected geometry")]
+                  lower=[h for h in hs if h["name"].endswith(":Review repair")]
+                  hits=[h for h in hs if h["name"].startswith("dialog:") and h["name"].count(":")==1 and len(upper)==len(lower)==1 and upper[0]["y"]<h["y"]<lower[0]["y"] and abs(h["x"]-lower[0]["x"])<360]
+                  if len(hits)==1:
+                      h=hits[0];key=(h["name"],round(h["x"],1),round(h["y"],1))
+                      stable=stable+1 if previous==key else 1;previous=key
+                      if stable>=4:break
+                  else:stable=0;previous=None
+                  time.sleep(.25)
+              else:raise RuntimeError("no unique candidate dropdown geometry")
+              click({"x":h["x"],"y":h["y"]})
+              option=find(lambda n:n=="dialog:list:"+label,label)
+              shot("08_dropdown")
+              click(option);lost_unchanged();shot("09_selected")
+              click(button("Review repair"));button("Confirm repair");lost_unchanged();shot("10_confirm")
+              click(button("Confirm repair"))
+              for _ in range(80):
+                  after=inspect()
+                  if after["status"]=="ok":break
+                  time.sleep(.25)
+              else:raise RuntimeError("confirmed repair did not restore dimension")
+              after=evidence("11_result")
+              require(after["status"]=="ok" and after.get("text")=="Ø10.00" and after["record"]["kind"]==expected_record["record"]["kind"],"confirmed repair differs from exact expected geometry")
+              shot("11_result");badge(0);shot("12_repaired")
+              click(find(lambda n:n=="appbar:undo","Undo"))
+              badge(1);lost_unchanged();evidence("13_undo");shot("13_undo")
+              print("PASS: native repair/cancel/confirm/undo and visible control bounds; visual review still required",flush=True)
+          except Exception:
+              try:shot("failure")
+              except Exception:pass
+              raise
+          finally:
+              for proc in reversed(processes):
+                  if proc.poll() is None:
+                      proc.terminate()
+                      try:proc.wait(timeout=10)
+                      except S.TimeoutExpired:proc.kill();proc.wait()
+              for f in files:f.close()
+              auth.unlink(missing_ok=True)
+              # Control discovery files can contain launch credentials; never export them.
+              shutil.rmtree(out/"control",ignore_errors=True)
+              (out/"checksums.json").write_text(json.dumps({f.name:hashlib.file_digest(f.open("rb"),"sha256").hexdigest() for f in out.iterdir() if f.is_file()},indent=2))
+              require(state()==before,"original product state changed")
+              print("Evidence retained:",out,flush=True)
+          PY
+          python3 -m py_compile "$RUNNER_TEMP/t251-native.py"
+      - name: Native GUI repair flow at 1280 by 720
+        shell: bash
+        run: SC_GUI_WIDTH=1280 SC_GUI_HEIGHT=720 SC_GUI_OUTPUT="$RUNNER_TEMP/t251-gui-1280" python3 -u "$RUNNER_TEMP/t251-native.py" --run
+      - name: Native GUI repair flow at 1024 by 640
+        shell: bash
+        run: SC_GUI_WIDTH=1024 SC_GUI_HEIGHT=640 SC_GUI_OUTPUT="$RUNNER_TEMP/t251-gui-1024" python3 -u "$RUNNER_TEMP/t251-native.py" --run
+      - name: Verify final source and report targeted result
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          test "$(git rev-parse HEAD)" = "$INTEGRATED_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = "339f0d0d02e5bdca949bffffe19528beda68e980"
+          test -z "$(git status --porcelain)"
+          test "$(sha256sum target/ci/solidcraft | cut -d ' ' -f1)" = "$SC_GUI_BINARY_SHA"
+          printf 'PASS: targeted drawing tests and both native GUI flows; screenshot review pending; not full CI\n' > "$out/targeted-result.txt"
+      - name: Collect only explicit GUI evidence files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t251-evidence"
+          mkdir -p "$out"
+          # Do not publish Xauthority, control tokens, runtime data, user settings or profile directories.
+          for size in 1280 1024; do
+            src="$RUNNER_TEMP/t251-gui-$size"
+            [ -d "$src" ] || continue
+            mkdir -p "$out/gui-$size"
+            find "$src" -maxdepth 1 -type f \( -name '[0-9][0-9]_*.png' -o -name '[0-9][0-9]_*.json' -o -name 'failure.png' -o -name 'expected_candidate.json' -o -name 'binary.sha256' -o -name 'checksums.json' \) -exec cp -- {} "$out/gui-$size/" \;
+          done
+      - name: Hash available evidence
+        if: always()
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/t251-evidence"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name checksums.sha256 -print0 | sort -z | xargs -0 -r sha256sum > checksums.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: T251-PR16310-targeted-evidence
+          path: ${{ runner.temp }}/t251-evidence/
+          retention-days: 7
+          if-no-files-found: error
