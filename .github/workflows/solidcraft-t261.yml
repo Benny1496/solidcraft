@@ -1,0 +1,479 @@
+name: SolidCraft Test 261 - PR 11881 native engine function checks
+on:
+  push:
+    branches: [tests/solidcraft-t261]
+    paths: [.github/workflows/solidcraft-t261.yml]
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t261'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MAIN: faa0d7aaf1c8a59729bf6edad2d3a150a0fdbda8
+      PR_HEAD: ae63b74371eea9a76d29da42540154ce96433e2e
+      BASE: 67a325808f5748e52b254849d7aef4b41ecfdce7
+      NEW_MAIN: b0a09eaaded9feb378e098c170f2061375461b9a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Static integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OUT="$RUNNER_TEMP/t261-evidence"
+          mkdir -p "$OUT"
+          upstream=https://github.com/tangency-labs/solidcraft.git
+          test "$(git rev-parse HEAD^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/solidcraft-t261.yml"
+          git ls-remote "$upstream" refs/heads/main refs/pull/11881/head > "$OUT/remote-before.txt"
+          test "$(awk '$2=="refs/pull/11881/head"{print $1}' "$OUT/remote-before.txt")" = "$PR_HEAD"
+          git fetch --no-tags "$upstream" "$MAIN" "$PR_HEAD" "$NEW_MAIN"
+          test "$(git merge-base "$MAIN" "$PR_HEAD")" = "$BASE"
+          git switch --detach "$MAIN"
+          test -z "$(git status --porcelain)"
+          python3 - <<'PY'
+          import os, pathlib, subprocess, re, json, difflib
+          out=pathlib.Path(os.environ["OUT"])
+          base,main,head=(os.environ[k] for k in ("BASE","MAIN","PR_HEAD"))
+          def git(*args):
+              return subprocess.check_output(["git",*args])
+          def blob(ref,p):
+              return git("show",ref+":"+p).decode()
+          def rep(s,a,b):
+              assert s.count(a)==1, a
+              return s.replace(a,b,1)
+          engine="crates/engine/src/"
+          fixture="tests/fixtures/w23-assembly-sheet/"
+          files=["cmd/bom_tests.rs","cmd/drawing_balloon_tests.rs","cmd/drawing_table_tests.rs","cmd/drawing_view_tests.rs","tests.rs"]
+          expected={engine+n for n in files}|{fixture+n for n in ["assembly.json","cases.json","README.md","validate.py"]}
+          assert set(git("diff","--name-only",base,head).decode().splitlines())==expected|{".github/workflows/ci.yml"}
+          H="crate::drawing_scene::tests::"
+          inventory={}
+          audit={}
+          for n in files:
+              p=engine+n
+              old=blob(base,p).split("\n")
+              source=blob(head,p).split("\n")
+              current=blob(main,p)
+              i=0
+              blocks=[]
+              block=[]
+              for line in source:
+                  if i<len(old) and line==old[i]:
+                      if block:
+                          blocks.append("\n".join(block))
+                      block=[]
+                      i+=1
+                  else:
+                      block.append(line)
+              if block:
+                  blocks.append("\n".join(block))
+              assert i==len(old),p
+              s="\n".join(x for x in blocks if x!="use crate::tests::Folder;")
+              before=s
+              names=re.findall(r"#\[test\]\s*fn (\w+)",s)
+              assert len(names)=={"cmd/bom_tests.rs":4,"cmd/drawing_balloon_tests.rs":3,"cmd/drawing_table_tests.rs":1,"cmd/drawing_view_tests.rs":1,"tests.rs":0}[n]
+              if "drawing_" in n:
+                  def migrate(m):
+                      body=m.group(2)
+                      assert re.fullmatch(r'        (?:run|exec)\(s, "drawing.close", json!\(\{\}\)\);\n        (?:let reply = )?(?:run|exec)\(s, id, p\);\n        (?:run|exec)\(s, "drawing.open", (?:json!\(\{"drawing": drawing\}\)|drawing.clone\(\))\);\n(?:        reply\n)?',body),body
+                      return "    let "+m.group(1)+" = "+H+"in_the_model;\n"
+                  s,count=re.subn(r"    let (on_the_model|with_drawing_closed) = \|s: &mut Session, id: &str, p: Value\| \{\n(.*?)^    \};\n",migrate,s,flags=re.M|re.S)
+                  assert count==(2 if "balloon" in n else 1)
+                  if "table" in n:
+                      s=rep(s,'        exec(s, "drawing.close", json!({}));\n        let top = exec(s, "assembly.bom", json!({"levels": "top"}));\n        exec(s, "drawing.open", json!({"drawing": drawing}));','        let top = '+H+'with_the_model(s, |s| exec(s, "assembly.bom", json!({"levels": "top"})));')
+                  folder="assembly-sheet-"+("balloons" if "balloon" in n else "tables" if "table" in n else "views")
+                  run="exec" if "table" in n else "run"
+                  ft="Folder" if "balloon" in n else "crate::tests::Folder"
+                  arg="drawing.clone()" if "view" in n else 'json!({"drawing": drawing})'
+                  block=f'    let folder = {ft}::new("{folder}");\n    let path = folder.path("assembly.solidcraft");\n    {run}(&mut s, "file.save", json!({{"path": path}}));\n    let mut opened = Session::default();\n    {run}(&mut opened, "doc.open", json!({{"path": path}}));\n    {run}(&mut opened, "drawing.open", {arg});'
+                  s=rep(s,block,'    let mut opened = '+H+'reopened(&mut s, drawing, "assembly.solidcraft");')
+                  line='    let drawing = ids::encode(s.drawing("test").unwrap().id);'
+                  new='    let drawing = s.drawing("test").unwrap().id;'
+                  if "view" in n:
+                      s=rep(s,'    let drawing = json!({"drawing": ids::encode(s.drawing("test").unwrap().id)});',new)
+                  elif "balloon" in n:
+                      assert s.count(line)==2
+                      s=s.replace(line,new,1).replace(line+"\n","",1)
+                  else:
+                      s=rep(s,line,new)
+                  assert not re.search(r'    let folder =|    (?:run|exec)\(s, "drawing.close"',s)
+              def assertions(t):
+                  return [l for l in t.splitlines() if re.search(r"\bassert(?:_eq|_ne)?!|ends_at\(|expect\(&mut",l)]
+              assert assertions(before)==assertions(s)
+              for name in names:
+                  assert s.count("fn "+name+"(")==1 and "fn "+name+"(" not in current
+              assert "fn assembly_sheet(" not in current and "fn w23_assembly_sheet(" not in current
+              assert pathlib.Path(p).read_bytes()==current.encode()
+              pathlib.Path(p).write_bytes(current.encode()+b"\n"+s.strip().encode()+b"\n")
+              inventory[p]=names
+              audit[p]={"assertion_lines":assertions(s),"helper_diff":"".join(difflib.unified_diff(before.splitlines(True),s.splitlines(True)))}
+          assert sum(map(len,inventory.values()))==9
+          for n in ["assembly.json","cases.json","README.md","validate.py"]:
+              p=pathlib.Path(fixture+n)
+              assert not p.exists()
+              p.parent.mkdir(parents=True,exist_ok=True)
+              s=blob(head,str(p))
+              if n=="cases.json":
+                  original=json.loads(s)
+                  s=rep(s,'   "balloons_on_the_assembly_sheet_read_their_holders_row"\n','   "balloons_on_the_assembly_sheet_read_their_holders_row",\n   "the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder"\n')
+                  s=re.sub(r'"waits_for": \[[^\n]*\]','"waits_for": ["Full on-sheet acceptance recipe not yet executed; verify the rendered output against the written expectations."]',s)
+                  s=rep(s,'"formats_later": ["dxf", "pdf"], "png": "written since #4890, not part of this recipe yet"','"formats_later": ["dxf", "pdf"], "png": "available, but not part of this recipe; DXF and PDF are also available but not checked here"')
+                  contract=json.loads(s)
+                  assert {x for ns in contract["already_native"].values() for x in ns}=={x for ns in inventory.values() for x in ns}
+                  assert contract["hand_counts"]==original["hand_counts"] and contract["hand_views"]==original["hand_views"]
+                  for a,b in zip(contract["cases"],original["cases"]):
+                      assert a["runtime_status"]==b["runtime_status"]=="NOT_RUN" and a["steps"]==b["steps"]
+                      if a["id"]!="W23-AS-06":
+                          assert a["expect"]==b["expect"]
+                      else:
+                          assert a["expect"]["on_the_sheet"]==b["expect"]["on_the_sheet"]
+                          assert a["expect"]["same_export"]["bytes_equal"]==b["expect"]["same_export"]["bytes_equal"]
+                          assert a["expect"]["same_export"]["formats_now"]==b["expect"]["same_export"]["formats_now"]
+              if n=="README.md":
+                  s=rep(s,"In `crates/engine/src/cmd/drawing_table_tests.rs`:","- `the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder`: refuses a hidden holder,\n  preserves the drawing and accepts distinct balloons when both holders are visible.\n\nIn `crates/engine/src/cmd/drawing_table_tests.rs`:")
+                  s=rep(s,"all on `drawings` now, and each recipe names the native tests that run its engine part. What they\nstill wait for is the sheet drawing what they check.","on `main` now, and each recipe names the native tests that cover its engine part. The sheet\nrendering and export features are available, but the complete on-sheet recipes have not been run.")
+                  s=re.sub(r"\(waits for [^)]*\)","(on-sheet acceptance pending)",s)
+                  s=s.replace("DXF and PDF as each writer\n  lands.","DXF and PDF writers are available but not covered by this recipe.")
+              p.write_text(s)
+          (out/"test-inventory.json").write_text(json.dumps(inventory,indent=2))
+          (out/"assertion-audit.json").write_text(json.dumps(audit,indent=2))
+          (out/"expected-paths.txt").write_text("\n".join(sorted(expected))+"\n")
+          PY
+          git add -- crates/engine/src tests/fixtures/w23-assembly-sheet
+          git diff --cached --name-only | sort > "$OUT/changed-files.txt"
+          cmp "$OUT/expected-paths.txt" "$OUT/changed-files.txt"
+          git diff --cached --check
+          git diff --cached --quiet -- .github
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          tree="$(git write-tree)"
+          test "$tree" = 4471580dce69b9695bc96f3c790ab00315cec546
+          candidate="$(printf 'Ephemeral W23 integration\n' | git -c user.name='CI preview' -c user.email='preview@localhost' commit-tree "$tree" -p "$PR_HEAD" -p "$MAIN")"
+          git merge-base --is-ancestor "$PR_HEAD" "$candidate"
+          git merge-base --is-ancestor "$MAIN" "$candidate"
+          printf 'TREE=%s\nCOMMIT=%s\nFIRST_PARENT=%s\nSECOND_PARENT=%s\n' "$tree" "$candidate" "$PR_HEAD" "$MAIN" > "$OUT/git-tree.txt"
+          git diff --binary "$MAIN" "$candidate" > "$OUT/t255.patch"
+          git merge-base --is-ancestor "$MAIN" "$NEW_MAIN"
+          git diff --name-only "$MAIN" "$NEW_MAIN" | sort > "$OUT/upstream-changes.txt"
+          test -z "$(comm -12 "$OUT/changed-files.txt" "$OUT/upstream-changes.txt")"
+          git reset --hard "$NEW_MAIN"
+          git apply --index "$OUT/t255.patch"
+          python3 -c 'from pathlib import Path; p=Path("tests/fixtures/w23-assembly-sheet/README.md"); s=p.read_text(); a="are planned on #3874, the revision table with the title block on #3875."; assert s.count(a)==1; p.write_text(s.replace(a,"were tracked in #3874, the revision table with the title block in #3875."))'
+          git add -- tests/fixtures/w23-assembly-sheet/README.md
+          git diff --cached --check
+          git diff --cached --name-only | sort | cmp "$OUT/expected-paths.txt" -
+          git diff --cached --quiet -- .github
+          git diff --cached --binary > "$OUT/t256.patch"
+          git write-tree > "$OUT/t256-tree.txt"
+          test "$(cat "$OUT/t256-tree.txt")" = 083e9c17d06664dfcddcd9aad55245923c7fb3d8
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py | tee "$OUT/validator.txt"
+          rm "$OUT/t255.patch"
+          git ls-remote "$upstream" refs/heads/main refs/pull/11881/head > "$OUT/remote-after.txt"
+          test "$(awk '$2=="refs/pull/11881/head"{print $1}' "$OUT/remote-after.txt")" = "$PR_HEAD"
+          echo "FINAL=T256_INTEGRATION_PASS" > "$OUT/summary.txt"
+      - name: Evidence checksums
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t261-evidence"
+          cd "$RUNNER_TEMP/t261-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: solidcraft-t261-w23-integration
+          path: ${{ runner.temp }}/t261-evidence
+          retention-days: 30
+  preflight:
+    needs: integration
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t261'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEW_MAIN: b0a09eaaded9feb378e098c170f2061375461b9a
+      CARGO_INCREMENTAL: "0"
+      SOLIDCRAFT_TEST_JOBS: "1"
+      NEXTEST_TEST_THREADS: "2"
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      VIEWPORT_TEST_GPU: software
+      VIEWPORT_TEST_REQUIRE_GPU: "1"
+      RUST_MIN_STACK: "8388608"
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: solidcraft-t261-w23-integration
+          path: ${{ runner.temp }}/t261-input
+      - name: Verify and apply integration
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/t261-input"
+          (cd "$input"; sha256sum -c SHA256SUMS)
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$NEW_MAIN"
+          git switch --detach "$NEW_MAIN"
+          git apply --index "$input/t256.patch"
+          test "$(git write-tree)" = 083e9c17d06664dfcddcd9aad55245923c7fb3d8
+          test "$(git write-tree)" = "$(cat "$input/t256-tree.txt")"
+          git diff --cached --check
+          git diff --quiet
+          mkdir -p "$RUNNER_TEMP/t261-evidence"
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+          echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        continue-on-error: true
+        with:
+          key: native-tests
+          save-if: false
+      - name: Set up compiler cache
+        id: sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Enable compiler cache
+        run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+      - name: Provision temporary runner swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(df --output=avail -BG "$RUNNER_TEMP" | tail -1 | tr -dc '0-9')" -ge 45
+          swapfile="$RUNNER_TEMP/solidcraft-t261.swap"
+          test ! -e "$swapfile"
+          sudo fallocate -l 16G "$swapfile"
+          sudo chmod 600 "$swapfile"
+          sudo mkswap "$swapfile"
+          sudo swapon "$swapfile"
+          swapon --show
+          free -h
+      - name: Mandatory compiler cache and resource preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUSTC_WRAPPER" = sccache
+          test "$CARGO_BUILD_JOBS" = 1
+          command -v sccache
+          rustc --version
+          free -h
+          df -h .
+          uptime
+          cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+          sccache --start-server
+          sccache --zero-stats
+          probe="$(mktemp -d "$RUNNER_TEMP/cache-probe.XXXXXX")"
+          mkdir -p "$probe/src"
+          printf '%s\n' '[package]' 'name = "cache_probe"' 'version = "0.1.0"' 'edition = "2021"' '[lib]' 'crate-type = ["rlib"]' '[profile.dev]' 'incremental = false' '[workspace]' > "$probe/Cargo.toml"
+          printf 'pub fn probe() -> u32 { 259 }\n' > "$probe/src/lib.rs"
+          (
+            cd "$probe"
+            export CARGO_TARGET_DIR="$probe/target"
+            cargo build --offline --lib -vv 2>&1 | tee "$RUNNER_TEMP/t261-evidence/cache-build-first.txt"
+            test -s "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+            sccache --show-stats --stats-format=json > "$RUNNER_TEMP/t261-evidence/cache-first.json"
+            cargo clean --offline
+            test ! -e "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+            cargo build --offline --lib -vv 2>&1 | tee "$RUNNER_TEMP/t261-evidence/cache-build-second.txt"
+            test -s "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+          )
+          sccache --show-stats --stats-format=json > "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+          cat "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+          python3 -c 'import json,sys; a,b=[json.load(open(p))["stats"] for p in sys.argv[1:]]; hits=lambda s:sum(s["cache_hits"]["counts"].values()); assert b["compile_requests"] > a["compile_requests"]; assert hits(b)>hits(a); assert b["compile_fails"]==0; print("CARGO_CACHE_PREFLIGHT_PASS")' "$RUNNER_TEMP/t261-evidence/cache-first.json" "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+      - name: Evidence checksums
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t261-evidence"
+          cd "$RUNNER_TEMP/t261-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: solidcraft-t261-preflight
+          path: ${{ runner.temp }}/t261-evidence
+          retention-days: 30
+
+  functional:
+    needs: [integration, preflight]
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t261'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NEW_MAIN: b0a09eaaded9feb378e098c170f2061375461b9a
+      CARGO_INCREMENTAL: "0"
+      SOLIDCRAFT_TEST_JOBS: "1"
+      NEXTEST_TEST_THREADS: "2"
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: "0"
+      VIEWPORT_TEST_GPU: software
+      VIEWPORT_TEST_REQUIRE_GPU: "1"
+      RUST_MIN_STACK: "8388608"
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: solidcraft-t261-w23-integration
+          path: ${{ runner.temp }}/t261-input
+      - name: Verify and apply integration
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/t261-input"
+          (cd "$input"; sha256sum -c SHA256SUMS)
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$NEW_MAIN"
+          git switch --detach "$NEW_MAIN"
+          git apply --index "$input/t256.patch"
+          test "$(git write-tree)" = 083e9c17d06664dfcddcd9aad55245923c7fb3d8
+          test "$(git write-tree)" = "$(cat "$input/t256-tree.txt")"
+          git diff --cached --check
+          git diff --quiet
+          mkdir -p "$RUNNER_TEMP/t261-evidence"
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+          echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        continue-on-error: true
+        with:
+          key: native-tests
+          save-if: false
+      - name: Set up compiler cache
+        id: sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Enable compiler cache
+        run: echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+      - name: Provision temporary runner swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(df --output=avail -BG "$RUNNER_TEMP" | tail -1 | tr -dc '0-9')" -ge 45
+          swapfile="$RUNNER_TEMP/solidcraft-t261.swap"
+          test ! -e "$swapfile"
+          sudo fallocate -l 16G "$swapfile"
+          sudo chmod 600 "$swapfile"
+          sudo mkswap "$swapfile"
+          sudo swapon "$swapfile"
+          swapon --show
+          free -h
+      - name: Mandatory compiler cache and resource preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUSTC_WRAPPER" = sccache
+          test "$CARGO_BUILD_JOBS" = 1
+          command -v sccache
+          rustc --version
+          free -h
+          df -h .
+          uptime
+          cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+          sccache --start-server
+          sccache --zero-stats
+          probe="$(mktemp -d "$RUNNER_TEMP/cache-probe.XXXXXX")"
+          mkdir -p "$probe/src"
+          printf '%s\n' '[package]' 'name = "cache_probe"' 'version = "0.1.0"' 'edition = "2021"' '[lib]' 'crate-type = ["rlib"]' '[profile.dev]' 'incremental = false' '[workspace]' > "$probe/Cargo.toml"
+          printf 'pub fn probe() -> u32 { 259 }\n' > "$probe/src/lib.rs"
+          (
+            cd "$probe"
+            export CARGO_TARGET_DIR="$probe/target"
+            cargo build --offline --lib -vv 2>&1 | tee "$RUNNER_TEMP/t261-evidence/cache-build-first.txt"
+            test -s "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+            sccache --show-stats --stats-format=json > "$RUNNER_TEMP/t261-evidence/cache-first.json"
+            cargo clean --offline
+            test ! -e "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+            cargo build --offline --lib -vv 2>&1 | tee "$RUNNER_TEMP/t261-evidence/cache-build-second.txt"
+            test -s "$CARGO_TARGET_DIR/debug/libcache_probe.rlib"
+          )
+          sccache --show-stats --stats-format=json > "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+          cat "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+          python3 -c 'import json,sys; a,b=[json.load(open(p))["stats"] for p in sys.argv[1:]]; hits=lambda s:sum(s["cache_hits"]["counts"].values()); assert b["compile_requests"] > a["compile_requests"]; assert hits(b)>hits(a); assert b["compile_fails"]==0; print("CARGO_CACHE_PREFLIGHT_PASS")' "$RUNNER_TEMP/t261-evidence/cache-first.json" "$RUNNER_TEMP/t261-evidence/cache-probe.json"
+      - name: Native engine library tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          (while true; do date -u; free -h; df -h .; uptime; cat /sys/fs/cgroup/memory.events 2>/dev/null || true; grep -E "^(oom_kill|pswpin|pswpout) " /proc/vmstat; ps -eo pid,comm,rss --sort=-rss | head -8; sleep 30; done) 2>&1 | tee "$RUNNER_TEMP/t261-evidence/resources.txt" &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; if command -v sccache >/dev/null; then sccache --show-stats || true; fi' EXIT
+          out="$RUNNER_TEMP/t261-evidence"
+          junit="${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          rm -f "$junit"
+          status=0
+          cargo nextest run -p solidcraft-engine --lib --cargo-profile ci --locked --profile ci --no-tests=fail --ignore-default-filter -E 'default() & not (binary(action_matrix) & test(=action_matrix_sample))' 2>&1 | tee "$out/engine-lib.txt" || status=${PIPESTATUS[0]}
+          test "$status" -eq 0 || test "$status" -eq 100
+          test -s "$junit"
+          cp "$junit" "$out/engine-lib.xml"
+          python3 -c 'import json,sys,xml.etree.ElementTree as E; names=[n for ns in json.load(open(sys.argv[1])).values() for n in ns]; cases=list(E.parse(sys.argv[2]).iter("testcase")); assert len(names)==9; assert all(any(c.get("name","").split("::")[-1]==n and not any(c.find(t) is not None for t in ("failure","error","skipped")) for c in cases) for n in names); assert any("drawing" in c.get("name","") for c in cases); print("NINE_ASSEMBLY_PASS")' "$RUNNER_TEMP/t261-input/test-inventory.json" "$out/engine-lib.xml"
+          cargo xtask known-failing --junit "$junit" 2>&1 | tee "$out/known-failing-lib.txt"
+          test "$(git write-tree)" = "$(cat "$RUNNER_TEMP/t261-input/t256-tree.txt")"
+          git diff --quiet
+      - name: Upload library checkpoint
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: solidcraft-t261-library-checkpoint
+          path: ${{ runner.temp }}/t261-evidence
+          retention-days: 30
+      - name: Remaining engine integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          (while true; do date -u; free -h; df -h .; uptime; cat /sys/fs/cgroup/memory.events 2>/dev/null || true; grep -E "^(oom_kill|pswpin|pswpout) " /proc/vmstat; ps -eo pid,comm,rss --sort=-rss | head -8; sleep 30; done) 2>&1 | tee "$RUNNER_TEMP/t261-evidence/resources.txt" &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; if command -v sccache >/dev/null; then sccache --show-stats || true; fi' EXIT
+          out="$RUNNER_TEMP/t261-evidence"
+          junit="${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          rm -f "$junit"
+          status=0
+          cargo nextest run -p solidcraft-engine --tests --cargo-profile ci --locked --profile ci --no-tests=fail --ignore-default-filter -E 'default() & not (binary(action_matrix) & test(=action_matrix_sample)) & not kind(lib)' 2>&1 | tee "$out/engine-integration.txt" || status=${PIPESTATUS[0]}
+          test "$status" -eq 0 || test "$status" -eq 100
+          test -s "$junit"
+          cp "$junit" "$out/engine-integration.xml"
+          cargo xtask known-failing --junit "$junit" 2>&1 | tee "$out/known-failing-integration.txt"
+          test "$(git write-tree)" = "$(cat "$RUNNER_TEMP/t261-input/t256-tree.txt")"
+          git diff --quiet
+      - name: Evidence checksums
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t261-evidence"
+          cd "$RUNNER_TEMP/t261-evidence"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: solidcraft-t261-functional
+          path: ${{ runner.temp }}/t261-evidence
+          retention-days: 30
