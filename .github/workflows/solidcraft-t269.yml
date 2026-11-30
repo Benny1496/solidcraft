@@ -1,0 +1,278 @@
+name: SolidCraft Test 269 - Phase C developer gates
+on:
+  push:
+    branches: [tests/solidcraft-t269]
+    paths: [.github/workflows/solidcraft-t269.yml]
+permissions:
+  contents: read
+jobs:
+  developer:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t269'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        phase: [fast, ci]
+    env:
+      LC_ALL: C
+      MAIN: 3e4acd17f77c960f7eb697d20ec8d76920f95676
+      BASE: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+      PR_HEAD: c4fefe55c0531e6c3c9aa69251a1ef612261ef08
+      PR_TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+      CANDIDATE_TREE: 609e62b2a4ba59617a6d450a187b23d21c5a6543
+      PHASE: ${{ matrix.phase }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_INCREMENTAL: '0'
+      RUSTC_WRAPPER: ''
+      SOLIDCRAFT_TEST_RUNNER: nextest
+      SOLIDCRAFT_TEST_JOBS: '2'
+      NEXTEST_TEST_THREADS: '2'
+      ACTION_MATRIX_JOBS: '2'
+      RUST_MIN_STACK: '8388608'
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: '1'
+      VIEWPORT_TEST_GPU: software
+      VIEWPORT_TEST_REQUIRE_GPU: '1'
+    steps:
+      - name: Initialize evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t269
+          case "$PHASE" in fast|ci) ;; *) exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/t269"
+          printf 'not started\n' > "$RUNNER_TEMP/t269/state.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce the exact T268 candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t269"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/reconstruction-exit.txt"; exit "$rc"' EXIT
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-before.txt"
+          live=$(cut -f1 "$out/live-main-before.txt")
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live"
+          test "$(git rev-parse FETCH_HEAD)" = "$live"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          git rev-list --count "$MAIN..$live" > "$out/live-main-ahead-before.txt"
+          git fetch --no-tags https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse "$PR_HEAD^{tree}")" = "$PR_TREE"
+          test "$(git merge-base "$PR_HEAD" "$MAIN")" = "$BASE"
+          git checkout --detach "$PR_HEAD"
+          git -c user.name='T269 validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test "$(git rev-parse HEAD^1)" = "$PR_HEAD"
+          test "$(git rev-parse HEAD^2)" = "$MAIN"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          git diff --raw --no-renames --no-abbrev "$BASE" "$PR_HEAD" > "$out/pr-raw.txt"
+          git diff --raw --no-renames --no-abbrev "$MAIN" HEAD > "$out/candidate-raw.txt"
+          diff -u "$out/pr-raw.txt" "$out/candidate-raw.txt"
+          test "$(wc -l < "$out/candidate-raw.txt")" -eq 9
+          git diff --no-renames --check "$MAIN" HEAD
+          git status --porcelain --untracked-files=all > "$out/worktree-before.txt"
+          test ! -s "$out/worktree-before.txt"
+          python3 -I - "$out" <<'PY'
+          import os, pathlib, re, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          paths = {
+              'crates/engine/src/cmd/bom_tests.rs': 67,
+              'crates/engine/src/cmd/drawing_balloon_tests.rs': 27,
+              'crates/engine/src/cmd/drawing_table_tests.rs': 19,
+              'crates/engine/src/cmd/drawing_view_tests.rs': 190,
+              'crates/engine/src/drawing_scene_tests.rs': 236,
+          }
+          w23 = set('''the_assembly_sheets_parts_list_matches_the_hand_counts
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening
+          a_purchased_screw_keeps_the_assembly_sheets_counts
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay
+          balloons_on_the_assembly_sheet_read_their_holders_row
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model
+          the_assembly_sheets_views_keep_what_they_show_through_the_model'''.split())
+          def names(text):
+              return re.findall(r'#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn\s+(\w+)', text)
+          upstream, candidate = [], []
+          for path, count in paths.items():
+              old = subprocess.check_output(['git', 'show', os.environ['MAIN'] + ':' + path], text=True)
+              new = pathlib.Path(path).read_text()
+              old_names, new_names = names(old), names(new)
+              assert len(old_names) == count and set(old_names) <= set(new_names), path
+              upstream.extend(old_names)
+              candidate.extend(new_names)
+          assert len(upstream) == len(set(upstream)) == 539
+          assert len(w23) == 9 and not set(upstream) & w23
+          assert len(candidate) == len(set(candidate)) == 548
+          assert set(candidate) == set(upstream) | w23
+          for file in ('tests/KNOWN_FAILING_TESTS', 'tests/QUARANTINED_TESTS'):
+              listed = {line.split()[0].rsplit('::', 1)[-1] for line in pathlib.Path(file).read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')}
+              assert not listed & w23, file
+          (out / 'expected-tests.tsv').write_text(''.join(f'upstream\t{x}\n' for x in sorted(upstream)) + ''.join(f'w23\t{x}\n' for x in sorted(w23)))
+          PY
+          sha256sum Cargo.lock rust-toolchain.toml .config/nextest.toml tests/KNOWN_FAILING_TESTS tests/QUARANTINED_TESTS > "$out/config-sha256.txt"
+          printf 'candidate ready\n' > "$out/state.txt"
+      - name: Set up official runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t269"
+          nproc; free -h; df -h .
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown 2>&1 | tee "$out/rust-install.log"
+          scripts/ci/build-jobs.sh | tee "$out/build-jobs.log"
+          if [ "$PHASE" = ci ]; then
+            chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+            "$chrome" --version | tee "$out/chrome-version.txt"
+            printf 'CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          fi
+      - name: Restore dependency cache only
+        id: registry_cache
+        continue-on-error: true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: t269-dependencies
+          cache-targets: 'false'
+          cache-bin: 'false'
+          save-if: 'false'
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+          checksum: 'true'
+          fallback: none
+      - name: Run the unmodified official gate and grade evidence
+        shell: bash
+        env:
+          CACHE_OUTCOME: ${{ steps.registry_cache.outcome }}
+          CACHE_HIT: ${{ steps.registry_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t269"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/gate-exit.txt"; exit "$rc"' EXIT
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          git status --porcelain --untracked-files=all > "$out/worktree-pre-gate.txt"
+          test ! -s "$out/worktree-pre-gate.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          printf 'cache-outcome=%s cache-hit=%s compiler-cache=disabled\n' "$CACHE_OUTCOME" "$CACHE_HIT" > "$out/cache.txt"
+          rustc +1.99.1 --version | tee "$out/rust-version.txt"
+          test "$(rustc +1.99.1 --version | cut -d' ' -f2)" = 1.99.1
+          cargo +1.99.1 nextest --version | tee "$out/nextest-version.txt"
+          grep -Eq '^cargo-nextest 0\.9\.150( |$)' "$out/nextest-version.txt"
+          shopt -s nullglob
+          old=("$CARGO_TARGET_DIR"/nextest/ci/junit.xml "$CARGO_TARGET_DIR"/xtask-nextest/*/junit.xml)
+          for f in "${old[@]}"; do test ! -e "$f"; done
+          printf 'gate started\n' > "$out/state.txt"
+          # fast runs rustfmt in write mode; never validate a silently reformatted tree.
+          cargo +1.99.1 xtask fmt --check 2>&1 | tee "$out/fmt-check.log"
+          git status --porcelain --untracked-files=all > "$out/worktree-after-fmt.txt"
+          test ! -s "$out/worktree-after-fmt.txt"
+          if [ "$PHASE" = fast ]; then
+            cargo +1.99.1 xtask fast --base "$MAIN" --list 2>&1 | tee "$out/selection.log"
+          fi
+          set +e
+          timeout --signal=TERM --kill-after=30s 260m cargo +1.99.1 xtask "$PHASE" --base "$MAIN" 2>&1 | tee "$out/gate.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'gate=%s tee=%s\n' "${codes[@]}" > "$out/status.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-after-gate.txt"
+          git diff --no-renames --binary HEAD > "$out/unexpected-changes.patch"
+          dirty=0
+          test ! -s "$out/worktree-after-gate.txt" || dirty=1
+          if [ "$PHASE" = fast ]; then
+            reports=("$CARGO_TARGET_DIR/nextest/ci/junit.xml")
+          else
+            reports=("$CARGO_TARGET_DIR"/xtask-nextest/*/junit.xml)
+          fi
+          coverage=1
+          grader=1
+          if [ "${#reports[@]}" -eq 1 ] && [ -s "${reports[0]}" ]; then
+            cp "${reports[0]}" "$out/junit.xml"
+            coverage=0
+            python3 -I - "$out" "$PHASE" "${codes[0]}" > "$out/coverage.json" <<'PY' || coverage=$?
+          import collections, json, pathlib, sys, xml.etree.ElementTree as ET
+          out = pathlib.Path(sys.argv[1])
+          expected = dict(line.rstrip('\n').split('\t')[::-1] for line in (out / 'expected-tests.tsv').read_text().splitlines())
+          assert len(expected) == 548
+          root = ET.parse(out / 'junit.xml').getroot()
+          assert root.tag == 'testsuites', 'not a nextest testsuites document'
+          all_cases = list(root.iter('testcase'))
+          assert len(all_cases) > 0 and int(root.attrib['tests']) == len(all_cases), 'inconsistent test total'
+          totals = {kind: sum(case.find(kind) is not None for case in all_cases) for kind in ('failure', 'error', 'skipped')}
+          for kind, attr in (('failure', 'failures'), ('error', 'errors'), ('skipped', 'skipped')):
+              if attr in root.attrib:
+                  assert int(root.attrib[attr]) == totals[kind], 'inconsistent ' + attr
+          if sys.argv[2] == 'fast' and sys.argv[3] == '0':
+              assert totals['failure'] == totals['error'] == 0, 'successful fast with failing JUnit'
+          found = collections.defaultdict(list)
+          for suite in root.iter('testsuite'):
+              if suite.get('name') != 'solidcraft-engine':
+                  continue
+              for case in suite.findall('testcase'):
+                  leaf = case.attrib['name'].rsplit('::', 1)[-1]
+                  if leaf in expected:
+                      status = 'skipped' if case.find('skipped') is not None else 'error' if case.find('error') is not None else 'failure' if case.find('failure') is not None else 'pass'
+                      found[leaf].append(status)
+          missing = sorted(set(expected) - set(found))
+          duplicate = sorted(k for k, v in found.items() if len(v) != 1)
+          skipped = sorted(k for k, v in found.items() if 'skipped' in v)
+          w23_bad = sorted(k for k, kind in expected.items() if kind == 'w23' and found.get(k) != ['pass'])
+          print(json.dumps({'junit_total': len(all_cases), 'junit_outcomes': totals, 'expected': len(expected), 'found': len(found), 'missing': missing, 'duplicates': duplicate, 'skipped': skipped, 'w23_not_passed': w23_bad, 'outcomes': found}, indent=2))
+          sys.exit(1 if missing or duplicate or skipped or w23_bad else 0)
+          PY
+            if [ "$dirty" -eq 0 ] && [ "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE" ]; then
+              grader=0
+              timeout --signal=TERM --kill-after=10s 5m cargo +1.99.1 xtask known-failing --junit "$out/junit.xml" > "$out/known-failing.log" 2>&1 || grader=$?
+              cat "$out/known-failing.log"
+            fi
+          fi
+          printf 'coverage=%s known-failing=%s dirty=%s\n' "$coverage" "$grader" "$dirty" >> "$out/status.txt"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate-after.txt"
+          diff -u "$out/candidate.txt" "$out/candidate-after.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-final.txt"
+          test ! -s "$out/worktree-final.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-after.txt"
+          live=$(cut -f1 "$out/live-main-after.txt")
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live"
+          test "$(git rev-parse FETCH_HEAD)" = "$live"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          git rev-list --count "$MAIN..$live" > "$out/live-main-ahead-after.txt"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$(git ls-remote --exit-code https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104 | cut -f1)" = "$PR_HEAD"
+          # A known failure report never overrides a failed fast/ci command or infrastructure error.
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+          test "$coverage" -eq 0
+          test "$grader" -eq 0
+          test "$dirty" -eq 0
+          printf 'passed\n' > "$out/state.txt"
+      - name: Retain final runner diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t269"
+          mkdir -p "$out"
+          { nproc; free -h; df -h .; } > "$out/resources-final.txt"
+          find "$out" -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$out/SHA256SUMS"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t269-${{ matrix.phase }}
+          path: ${{ runner.temp }}/t269
+          if-no-files-found: error
