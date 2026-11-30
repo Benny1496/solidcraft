@@ -1,0 +1,481 @@
+name: SolidCraft Test 271 - Phase C developer gates
+on:
+  push:
+    branches: [tests/solidcraft-t271]
+    paths: [.github/workflows/solidcraft-t271.yml]
+permissions:
+  contents: read
+jobs:
+  developer:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t271'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        phase: [gpu, static, drawing, fast, ci]
+    env:
+      LC_ALL: C
+      MAIN: 3e4acd17f77c960f7eb697d20ec8d76920f95676
+      BASE: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+      PR_HEAD: c4fefe55c0531e6c3c9aa69251a1ef612261ef08
+      PR_TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+      CANDIDATE_TREE: 609e62b2a4ba59617a6d450a187b23d21c5a6543
+      PHASE: ${{ matrix.phase }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_INCREMENTAL: '0'
+      RUSTC_WRAPPER: ''
+      SOLIDCRAFT_TEST_RUNNER: nextest
+      SOLIDCRAFT_TEST_JOBS: '2'
+      NEXTEST_TEST_THREADS: '2'
+      ACTION_MATRIX_JOBS: '2'
+      RUST_MIN_STACK: '8388608'
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: '1'
+      VIEWPORT_TEST_GPU: software
+      VIEWPORT_TEST_REQUIRE_GPU: '1'
+    steps:
+      - name: Initialize evidence
+        id: initialize
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t271
+          case "$PHASE" in gpu|static|drawing|fast|ci) ;; *) exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/t271"
+          printf 'not started\n' > "$RUNNER_TEMP/t271/state.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce the exact T268 candidate
+        id: reconstruction
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/reconstruction-exit.txt"; exit "$rc"' EXIT
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-before.txt"
+          live=$(cut -f1 "$out/live-main-before.txt")
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live"
+          test "$(git rev-parse FETCH_HEAD)" = "$live"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          git rev-list --count "$MAIN..$live" > "$out/live-main-ahead-before.txt"
+          git fetch --no-tags https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse "$PR_HEAD^{tree}")" = "$PR_TREE"
+          test "$(git merge-base "$PR_HEAD" "$MAIN")" = "$BASE"
+          git checkout --detach "$PR_HEAD"
+          git -c user.name='T271 validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test "$(git rev-parse HEAD^1)" = "$PR_HEAD"
+          test "$(git rev-parse HEAD^2)" = "$MAIN"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          git diff --raw --no-renames --no-abbrev "$BASE" "$PR_HEAD" > "$out/pr-raw.txt"
+          git diff --raw --no-renames --no-abbrev "$MAIN" HEAD > "$out/candidate-raw.txt"
+          diff -u "$out/pr-raw.txt" "$out/candidate-raw.txt"
+          test "$(wc -l < "$out/candidate-raw.txt")" -eq 9
+          git diff --no-renames --check "$MAIN" HEAD
+          git status --porcelain --untracked-files=all > "$out/worktree-before.txt"
+          test ! -s "$out/worktree-before.txt"
+          python3 -I - "$out" <<'PY'
+          import os, pathlib, re, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          paths = {
+              'crates/engine/src/cmd/bom_tests.rs': 67,
+              'crates/engine/src/cmd/drawing_balloon_tests.rs': 27,
+              'crates/engine/src/cmd/drawing_table_tests.rs': 19,
+              'crates/engine/src/cmd/drawing_view_tests.rs': 190,
+              'crates/engine/src/drawing_scene_tests.rs': 236,
+          }
+          w23 = set('''the_assembly_sheets_parts_list_matches_the_hand_counts
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening
+          a_purchased_screw_keeps_the_assembly_sheets_counts
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay
+          balloons_on_the_assembly_sheet_read_their_holders_row
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model
+          the_assembly_sheets_views_keep_what_they_show_through_the_model'''.split())
+          def names(text):
+              return re.findall(r'#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn\s+(\w+)', text)
+          upstream, candidate = [], []
+          for path, count in paths.items():
+              old = subprocess.check_output(['git', 'show', os.environ['MAIN'] + ':' + path], text=True)
+              new = pathlib.Path(path).read_text()
+              old_names, new_names = names(old), names(new)
+              assert len(old_names) == count and set(old_names) <= set(new_names), path
+              upstream.extend(old_names)
+              candidate.extend(new_names)
+          assert len(upstream) == len(set(upstream)) == 539
+          assert len(w23) == 9 and not set(upstream) & w23
+          assert len(candidate) == len(set(candidate)) == 548
+          assert set(candidate) == set(upstream) | w23
+          for file in ('tests/KNOWN_FAILING_TESTS', 'tests/QUARANTINED_TESTS'):
+              listed = {line.split()[0].rsplit('::', 1)[-1] for line in pathlib.Path(file).read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')}
+              assert not listed & w23, file
+          (out / 'expected-tests.tsv').write_text(''.join(f'upstream\t{x}\n' for x in sorted(upstream)) + ''.join(f'w23\t{x}\n' for x in sorted(w23)))
+          PY
+          sha256sum Cargo.lock rust-toolchain.toml .config/nextest.toml tests/KNOWN_FAILING_TESTS tests/QUARANTINED_TESTS > "$out/config-sha256.txt"
+          printf 'candidate ready\n' > "$out/state.txt"
+      - name: Set up official runner prerequisites
+        id: prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          nproc; free -h; df -h .
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils
+          dpkg-query -W mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 xvfb | tee "$out/gpu-packages.txt"
+          printf 'LIBGL_ALWAYS_SOFTWARE=1\nGALLIUM_DRIVER=llvmpipe\n' >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown 2>&1 | tee "$out/rust-install.log"
+          scripts/ci/build-jobs.sh | tee "$out/build-jobs.log"
+          if [ "$PHASE" = ci ]; then
+            chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+            "$chrome" --version | tee "$out/chrome-version.txt"
+            printf 'CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
+          fi
+      - name: Install exact verified Nextest release
+        id: nextest_install
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          tmp=$(mktemp -d "$RUNNER_TEMP/t271-nextest.XXXXXX")
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/nextest-install-exit.txt"; rm -rf -- "$tmp"; exit "$rc"' EXIT
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          test "${CARGO_HOME:-$HOME/.cargo}" = "$HOME/.cargo"
+          getconf GNU_LIBC_VERSION | tee "$out/glibc-version.txt"
+          glibc=$(awk '$1 == "glibc" {print $2}' "$out/glibc-version.txt")
+          test -n "$glibc"
+          test "$(printf '%s\n' 2.27 "$glibc" | sort -V | head -n 1)" = 2.27
+          base=https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150
+          stem=cargo-nextest-0.9.150-x86_64-unknown-linux-gnu
+          archive="$stem.tar.gz"
+          expected=b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f
+          printf '%s  %s\n' "$expected" "$archive" > "$out/nextest-pinned.sha256"
+          curl_args=(--fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 120)
+          curl "${curl_args[@]}" --output "$out/nextest-publisher.sha256" "$base/$stem.sha256"
+          published=$(awk -v file="$archive" 'NF == 2 && ($2 == file || $2 == "*" file) {print $1; n++} END {if (n != 1) exit 1}' "$out/nextest-publisher.sha256")
+          test "$published" = "$expected"
+          curl "${curl_args[@]}" --output "$tmp/$archive" "$base/$archive"
+          (cd "$tmp" && sha256sum --check "$out/nextest-pinned.sha256") | tee "$out/nextest-archive-verification.txt"
+          python3 -I - "$tmp/$archive" "$tmp/cargo-nextest" <<'PYINSTALL'
+          import pathlib, shutil, sys, tarfile
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              members = [m for m in archive.getmembers() if m.name in ('cargo-nextest', './cargo-nextest')]
+              assert len(members) == 1 and members[0].isfile(), 'missing or unsafe cargo-nextest member'
+              assert 0 < members[0].size <= 128 * 1024 * 1024, 'unexpected binary size'
+              with archive.extractfile(members[0]) as src, pathlib.Path(sys.argv[2]).open('xb') as dst:
+                  shutil.copyfileobj(src, dst)
+          PYINSTALL
+          install -m 0755 "$tmp/cargo-nextest" "$HOME/.cargo/bin/cargo-nextest"
+          test "$(command -v cargo-nextest)" = "$HOME/.cargo/bin/cargo-nextest"
+          sha256sum "$HOME/.cargo/bin/cargo-nextest" > "$out/nextest-binary.sha256"
+          cargo +1.99.1 nextest --version | tee "$out/nextest-install-version.txt"
+          grep -Eq '^cargo-nextest 0\.9\.150( |$)' "$out/nextest-install-version.txt"
+      - name: Restore exact dependency-download cache
+        id: registry_cache
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+          key: solidcraft-deps-v1-linux-x64-rust-1.99.1-609e62b2a4ba59617a6d450a187b23d21c5a6543
+      - name: Verify cache identity or use clean downloads
+        id: cache_identity
+        shell: bash
+        env:
+          CACHE_OUTCOME: ${{ steps.registry_cache.outcome }}
+          CACHE_HIT: ${{ steps.registry_cache.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.registry_cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          expected=solidcraft-deps-v1-linux-x64-rust-1.99.1-609e62b2a4ba59617a6d450a187b23d21c5a6543
+          printf 'outcome=%s hit=%s matched=%s expected=%s\n' "$CACHE_OUTCOME" "$CACHE_HIT" "$CACHE_MATCHED_KEY" "$expected" > "$out/cache-identity.txt"
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t271
+          test "$HOME" = /home/runner
+          test "${CARGO_HOME:-$HOME/.cargo}" = "$HOME/.cargo"
+          if [ "$CACHE_OUTCOME" != success ] || { [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$expected" ]; } || { [ "$CACHE_HIT" = true ] && [ "$CACHE_MATCHED_KEY" != "$expected" ]; }; then
+            rm -rf -- "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/index" "$HOME/.cargo/git/db"
+            printf 'unconfirmed restore discarded; cold fetch\n' >> "$out/cache-identity.txt"
+          elif [ "$CACHE_HIT" = true ]; then
+            printf 'exact cache accepted\n' >> "$out/cache-identity.txt"
+          else
+            printf 'cache miss; cold fetch\n' >> "$out/cache-identity.txt"
+          fi
+      - name: Prefetch locked dependencies for both jobs
+        id: dependency_fetch
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/dependency-fetch-exit.txt"; exit "$rc"' EXIT
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t271
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          sha256sum --check "$out/config-sha256.txt"
+          timeout --signal=TERM --kill-after=30s 12m cargo +1.99.1 fetch --locked --target x86_64-unknown-linux-gnu --target wasm32-unknown-unknown 2>&1 | tee "$out/dependency-fetch.log"
+          sha256sum --check "$out/config-sha256.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-after-fetch.txt"
+          test ! -s "$out/worktree-after-fetch.txt"
+      - name: Save dependency downloads only on the isolated test branch
+        id: registry_save
+        if: success() && steps.registry_cache.outcome == 'success' && steps.registry_cache.outputs.cache-hit != 'true' && steps.registry_cache.outputs.cache-matched-key == '' && steps.cache_identity.outcome == 'success' && steps.dependency_fetch.outcome == 'success' && github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t271'
+        continue-on-error: true
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+          key: solidcraft-deps-v1-linux-x64-rust-1.99.1-609e62b2a4ba59617a6d450a187b23d21c5a6543
+      - name: Verify software GL and Vulkan
+        id: gpu_probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' glxinfo -B 2>&1 | tee "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' vulkaninfo --summary 2>&1 | tee "$out/vulkaninfo.txt"
+          grep -Ei 'deviceName.*llvmpipe|deviceName.*lavapipe' "$out/vulkaninfo.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          sha256sum --check "$out/config-sha256.txt"
+          printf 'setup verified\n' > "$out/state.txt"
+          (cd "$out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Upload setup checkpoint before expensive work
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t271-${{ matrix.phase }}-setup
+          path: ${{ runner.temp }}/t271
+          if-no-files-found: error
+      - name: Independent diagnostic checkpoint
+        id: diagnostic
+        if: matrix.phase == 'gpu' || matrix.phase == 'static' || matrix.phase == 'drawing'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/diagnostic-exit.txt"; exit "$rc"' EXIT
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          git status --porcelain --untracked-files=all > "$out/diagnostic-before.txt"
+          test ! -s "$out/diagnostic-before.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          cargo +1.99.1 xtask fmt --check 2>&1 | tee "$out/diagnostic-fmt-check.log"
+          set +e
+          case "$PHASE" in
+            gpu)
+              timeout --signal=TERM --kill-after=30s 40m xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo +1.99.1 test --locked --profile ci -p solidcraft-viewport-gpu --lib opengl_ -- --nocapture --test-threads=1 2>&1 | tee "$out/diagnostic.log"
+              ;;
+            static)
+              timeout --signal=TERM --kill-after=30s 40m xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo +1.99.1 xtask fast --base "$MAIN" --no-tests 2>&1 | tee "$out/diagnostic.log"
+              ;;
+            drawing)
+              timeout --signal=TERM --kill-after=30s 40m xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo +1.99.1 nextest run --locked --cargo-profile ci --profile ci --no-fail-fast -p solidcraft-engine --lib -E 'test(/(^|::)(bom_tests|drawing_balloon_tests|drawing_table_tests|drawing_view_tests|drawing_scene_tests)::/)' 2>&1 | tee "$out/diagnostic.log"
+              ;;
+            *) exit 1 ;;
+          esac
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'diagnostic=%s tee=%s\n' "${codes[@]}" > "$out/diagnostic-status.txt"
+          if [ "$PHASE" = drawing ]; then
+            test -s "$CARGO_TARGET_DIR/nextest/ci/junit.xml"
+            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$out/junit.xml"
+            python3 -I - "$out" <<'PYDIAG'
+          import collections, json, pathlib, sys, xml.etree.ElementTree as ET
+          out = pathlib.Path(sys.argv[1])
+          expected = dict(line.split('\t')[::-1] for line in (out / 'expected-tests.tsv').read_text().splitlines())
+          assert len(expected) == 548
+          root = ET.parse(out / 'junit.xml').getroot()
+          assert root.tag == 'testsuites'
+          cases = list(root.iter('testcase'))
+          assert int(root.attrib['tests']) == len(cases) > 0
+          found = collections.defaultdict(list)
+          for suite in root.iter('testsuite'):
+              if suite.get('name') != 'solidcraft-engine':
+                  continue
+              for case in suite.findall('testcase'):
+                  name = case.attrib['name'].rsplit('::', 1)[-1]
+                  if name in expected:
+                      found[name].append(next((k for k in ('failure','error','skipped') if case.find(k) is not None), 'pass'))
+          missing = sorted(set(expected)-set(found))
+          bad = sorted(k for k,v in found.items() if len(v)!=1 or 'skipped' in v)
+          w23_bad = sorted(k for k,v in expected.items() if v=='w23' and found.get(k)!=['pass'])
+          (out/'coverage.json').write_text(json.dumps(dict(expected=548,found=len(found),missing=missing,bad=bad,w23_bad=w23_bad,outcomes=found),indent=2))
+          assert not (missing or bad or w23_bad)
+          PYDIAG
+            cargo +1.99.1 xtask known-failing --junit "$out/junit.xml" 2>&1 | tee "$out/known-failing.log"
+          fi
+          if [ "$PHASE" = gpu ]; then
+            grep -F 'opengl_startup_msaa_check_decides_from_what_it_draws ... ok' "$out/diagnostic.log"
+            grep -F 'opengl_a_black_multisampled_resolve_falls_back_to_1x ... ok' "$out/diagnostic.log"
+          fi
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate-after.txt"
+          diff -u "$out/candidate.txt" "$out/candidate-after.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-final.txt"
+          test ! -s "$out/worktree-final.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git ls-remote --exit-code https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104 | cut -f1)" = "$PR_HEAD"
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+          printf 'diagnostic passed; not full gate\n' > "$out/state.txt"
+      - name: Run the unmodified official gate and grade evidence
+        if: matrix.phase == 'fast' || matrix.phase == 'ci'
+        id: gate
+        shell: bash
+        env:
+          CACHE_OUTCOME: ${{ steps.registry_cache.outcome }}
+          CACHE_HIT: ${{ steps.registry_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/gate-exit.txt"; exit "$rc"' EXIT
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          git status --porcelain --untracked-files=all > "$out/worktree-pre-gate.txt"
+          test ! -s "$out/worktree-pre-gate.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          printf 'cache-outcome=%s cache-hit=%s compiler-cache=disabled\n' "$CACHE_OUTCOME" "$CACHE_HIT" > "$out/cache.txt"
+          rustc +1.99.1 --version | tee "$out/rust-version.txt"
+          test "$(rustc +1.99.1 --version | cut -d' ' -f2)" = 1.99.1
+          cargo +1.99.1 nextest --version | tee "$out/nextest-version.txt"
+          grep -Eq '^cargo-nextest 0\.9\.150( |$)' "$out/nextest-version.txt"
+          shopt -s nullglob
+          old=("$CARGO_TARGET_DIR"/nextest/ci/junit.xml "$CARGO_TARGET_DIR"/xtask-nextest/*/junit.xml)
+          for f in "${old[@]}"; do test ! -e "$f"; done
+          printf 'gate started\n' > "$out/state.txt"
+          # fast runs rustfmt in write mode; never validate a silently reformatted tree.
+          cargo +1.99.1 xtask fmt --check 2>&1 | tee "$out/fmt-check.log"
+          git status --porcelain --untracked-files=all > "$out/worktree-after-fmt.txt"
+          test ! -s "$out/worktree-after-fmt.txt"
+          if [ "$PHASE" = fast ]; then
+            cargo +1.99.1 xtask fast --base "$MAIN" --list 2>&1 | tee "$out/selection.log"
+          fi
+          set +e
+          timeout --signal=TERM --kill-after=30s 260m xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo +1.99.1 xtask "$PHASE" --base "$MAIN" 2>&1 | tee "$out/gate.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'gate=%s tee=%s\n' "${codes[@]}" > "$out/status.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-after-gate.txt"
+          git diff --no-renames --binary HEAD > "$out/unexpected-changes.patch"
+          dirty=0
+          test ! -s "$out/worktree-after-gate.txt" || dirty=1
+          if [ "$PHASE" = fast ]; then
+            reports=("$CARGO_TARGET_DIR/nextest/ci/junit.xml")
+          else
+            reports=("$CARGO_TARGET_DIR"/xtask-nextest/*/junit.xml)
+          fi
+          coverage=1
+          grader=1
+          if [ "${#reports[@]}" -eq 1 ] && [ -s "${reports[0]}" ]; then
+            cp "${reports[0]}" "$out/junit.xml"
+            coverage=0
+            python3 -I - "$out" "$PHASE" "${codes[0]}" > "$out/coverage.json" <<'PY' || coverage=$?
+          import collections, json, pathlib, sys, xml.etree.ElementTree as ET
+          out = pathlib.Path(sys.argv[1])
+          expected = dict(line.rstrip('\n').split('\t')[::-1] for line in (out / 'expected-tests.tsv').read_text().splitlines())
+          assert len(expected) == 548
+          root = ET.parse(out / 'junit.xml').getroot()
+          assert root.tag == 'testsuites', 'not a nextest testsuites document'
+          all_cases = list(root.iter('testcase'))
+          assert len(all_cases) > 0 and int(root.attrib['tests']) == len(all_cases), 'inconsistent test total'
+          totals = {kind: sum(case.find(kind) is not None for case in all_cases) for kind in ('failure', 'error', 'skipped')}
+          for kind, attr in (('failure', 'failures'), ('error', 'errors'), ('skipped', 'skipped')):
+              if attr in root.attrib:
+                  assert int(root.attrib[attr]) == totals[kind], 'inconsistent ' + attr
+          if sys.argv[2] == 'fast' and sys.argv[3] == '0':
+              assert totals['failure'] == totals['error'] == 0, 'successful fast with failing JUnit'
+          found = collections.defaultdict(list)
+          for suite in root.iter('testsuite'):
+              if suite.get('name') != 'solidcraft-engine':
+                  continue
+              for case in suite.findall('testcase'):
+                  leaf = case.attrib['name'].rsplit('::', 1)[-1]
+                  if leaf in expected:
+                      status = 'skipped' if case.find('skipped') is not None else 'error' if case.find('error') is not None else 'failure' if case.find('failure') is not None else 'pass'
+                      found[leaf].append(status)
+          missing = sorted(set(expected) - set(found))
+          duplicate = sorted(k for k, v in found.items() if len(v) != 1)
+          skipped = sorted(k for k, v in found.items() if 'skipped' in v)
+          w23_bad = sorted(k for k, kind in expected.items() if kind == 'w23' and found.get(k) != ['pass'])
+          print(json.dumps({'junit_total': len(all_cases), 'junit_outcomes': totals, 'expected': len(expected), 'found': len(found), 'missing': missing, 'duplicates': duplicate, 'skipped': skipped, 'w23_not_passed': w23_bad, 'outcomes': found}, indent=2))
+          sys.exit(1 if missing or duplicate or skipped or w23_bad else 0)
+          PY
+            if [ "$dirty" -eq 0 ] && [ "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE" ]; then
+              grader=0
+              timeout --signal=TERM --kill-after=10s 5m cargo +1.99.1 xtask known-failing --junit "$out/junit.xml" > "$out/known-failing.log" 2>&1 || grader=$?
+              cat "$out/known-failing.log"
+            fi
+          fi
+          printf 'coverage=%s known-failing=%s dirty=%s\n' "$coverage" "$grader" "$dirty" >> "$out/status.txt"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate-after.txt"
+          diff -u "$out/candidate.txt" "$out/candidate-after.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree-final.txt"
+          test ! -s "$out/worktree-final.txt"
+          sha256sum --check "$out/config-sha256.txt"
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-after.txt"
+          live=$(cut -f1 "$out/live-main-after.txt")
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live"
+          test "$(git rev-parse FETCH_HEAD)" = "$live"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          git rev-list --count "$MAIN..$live" > "$out/live-main-ahead-after.txt"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$(git ls-remote --exit-code https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104 | cut -f1)" = "$PR_HEAD"
+          # A known failure report never overrides a failed fast/ci command or infrastructure error.
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+          test "$coverage" -eq 0
+          test "$grader" -eq 0
+          test "$dirty" -eq 0
+          printf 'passed\n' > "$out/state.txt"
+      - name: Retain final runner diagnostics
+        if: always()
+        shell: bash
+        env:
+          INIT_OUTCOME: ${{ steps.initialize.outcome }}
+          RECONSTRUCTION_OUTCOME: ${{ steps.reconstruction.outcome }}
+          PREREQUISITES_OUTCOME: ${{ steps.prerequisites.outcome }}
+          NEXTEST_OUTCOME: ${{ steps.nextest_install.outcome }}
+          CACHE_OUTCOME: ${{ steps.registry_cache.outcome }}
+          CACHE_HIT: ${{ steps.registry_cache.outputs.cache-hit }}
+          CACHE_PRIMARY_KEY: ${{ steps.registry_cache.outputs.cache-primary-key }}
+          CACHE_MATCHED_KEY: ${{ steps.registry_cache.outputs.cache-matched-key }}
+          CACHE_IDENTITY_OUTCOME: ${{ steps.cache_identity.outcome }}
+          FETCH_OUTCOME: ${{ steps.dependency_fetch.outcome }}
+          SAVE_OUTCOME: ${{ steps.registry_save.outcome }}
+          GPU_PROBE_OUTCOME: ${{ steps.gpu_probe.outcome }}
+          DIAGNOSTIC_OUTCOME: ${{ steps.diagnostic.outcome }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t271"
+          mkdir -p "$out"
+          printf 'initialize=%s\nreconstruction=%s\nprerequisites=%s\nnextest=%s\ncache-restore=%s\ncache-hit=%s\ncache-primary-key=%s\ncache-matched-key=%s\ncache-identity=%s\nfetch=%s\ncache-save=%s\ngate=%s\n' "$INIT_OUTCOME" "$RECONSTRUCTION_OUTCOME" "$PREREQUISITES_OUTCOME" "$NEXTEST_OUTCOME" "$CACHE_OUTCOME" "$CACHE_HIT" "$CACHE_PRIMARY_KEY" "$CACHE_MATCHED_KEY" "$CACHE_IDENTITY_OUTCOME" "$FETCH_OUTCOME" "$SAVE_OUTCOME" "$GATE_OUTCOME" > "$out/setup-status.txt"
+          printf 'gpu-probe=%s\ndiagnostic=%s\n' "$GPU_PROBE_OUTCOME" "$DIAGNOSTIC_OUTCOME" >> "$out/setup-status.txt"
+          { nproc; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t271-${{ matrix.phase }}
+          path: ${{ runner.temp }}/t271
+          if-no-files-found: error
