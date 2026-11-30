@@ -1,0 +1,281 @@
+name: SolidCraft Test 264 - exact T263 developer gates
+on:
+  push:
+    branches: [tests/solidcraft-t264]
+    paths: [.github/workflows/solidcraft-t264.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+  OLD_MAIN: 457cb0c273dbc50d8afb0db89d41134449302579
+  PR_HEAD: ae63b74371eea9a76d29da42540154ce96433e2e
+  TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+jobs:
+  evidence:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t264'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Parse workflow on GitHub
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ast, pathlib, re, subprocess, yaml
+          class Strict(yaml.BaseLoader):
+              pass
+          def mapping(loader,node):
+              result={}
+              for k,v in node.value:
+                  key=loader.construct_object(k)
+                  assert key not in result
+                  result[key]=loader.construct_object(v)
+              return result
+          Strict.add_constructor('tag:yaml.org,2002:map',mapping)
+          doc=yaml.load(pathlib.Path('.github/workflows/solidcraft-t264.yml').read_text(),Loader=Strict)
+          assert doc['permissions']=={'contents':'read','actions':'read'}
+          assert doc['jobs']['developer']['needs']=='evidence'
+          for job in doc['jobs'].values():
+              for step in job['steps']:
+                  if 'run' in step:
+                      script=step['run']
+                      subprocess.run(['bash','-n'],input=script,text=True,check=True)
+                      for block in re.findall(r"^python3 - <<'PY'\n(.*?)^PY$",script,re.M|re.S):
+                          ast.parse(block)
+          PY
+      - name: Verify evidence and reconstruct exact tree
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t264.yml
+          out="$RUNNER_TEMP/t264"
+          mkdir -p "$out"
+          for id in 15363727365 15364177057; do
+            curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$out/$id.zip"
+          done
+          cd "$out"
+          printf '%s  %s\n' e49c85fecd8e3ae1f297b9994c5262e41c28381f7afe59988e12b23adc2222d9 15363727365.zip 74b3a0b2d21b258128b35df73ee7bf3a640f671c07c7d9df2aded57fc6fc9b9d 15364177057.zip | sha256sum -c -
+          python3 - <<'PY'
+          import pathlib, zipfile, stat, hashlib
+          for ident, count in [('15363727365',32),('15364177057',19)]:
+              dest=pathlib.Path(ident)
+              with zipfile.ZipFile(ident+'.zip') as z:
+                  entries=z.infolist()
+                  assert len(entries)==count
+                  names=set()
+                  for e in entries:
+                      p=pathlib.PurePosixPath(e.filename)
+                      assert not p.is_absolute() and '..' not in p.parts and len(p.parts)==1
+                      assert not e.is_dir() and not stat.S_ISLNK(e.external_attr>>16)
+                      assert e.filename not in names and e.file_size<10_000_000
+                      names.add(e.filename)
+                  z.extractall(dest)
+              seen=set()
+              for line in (dest/'SHA256SUMS').read_text().splitlines():
+                  digest,name=line.split('  ',1)
+                  name=name.removeprefix('./')
+                  assert name in names and name!='SHA256SUMS' and name not in seen
+                  assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==digest
+                  seen.add(name)
+              assert seen==names-{'SHA256SUMS'}
+          PY
+          cd "$GITHUB_WORKSPACE"
+          upstream=https://github.com/tangency-labs/solidcraft.git
+          git ls-remote "$upstream" refs/heads/main refs/pull/11881/head > "$out/refs.txt"
+          live="$(awk '$2=="refs/heads/main"{print $1}' "$out/refs.txt")"
+          test "$live" = 30c10b28dc7a6d259a09c6a216f651d8e004b53b
+          git fetch --no-tags "$upstream" "$live" "$MAIN"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          printf '%s\n' assets/locales/pending/uk-sync-30-nov.json assets/locales/uk.json | sort > "$out/allowed-drift.txt"
+          git diff --name-only "$MAIN" "$live" | sort | cmp "$out/allowed-drift.txt" -
+          test "$(awk '$2=="refs/pull/11881/head"{print $1}' "$out/refs.txt")" = "$PR_HEAD"
+          git fetch --no-tags "$upstream" "$MAIN" "$OLD_MAIN"
+          audit="$out/15363727365"
+          evidence="$out/15364177057"
+          git rev-list --reverse "$OLD_MAIN..$MAIN" | cmp "$audit/commits.txt" -
+          test "$(wc -l < "$audit/commits.txt")" -eq 14
+          while read -r sha; do
+            git show --format=fuller --stat --patch --binary --diff-merges=first-parent "$sha" | cmp "$audit/$sha.patch" -
+            git diff-tree --root -m --no-commit-id --name-only -r "$sha" | sort -u | cmp "$audit/$sha.paths" -
+          done < "$audit/commits.txt"
+          git diff --name-only "$OLD_MAIN" "$MAIN" | sort | cmp "$audit/net-paths.txt" -
+          grep -Fx "TREE=$TREE" "$evidence/final-tree.txt"
+          grep -Fx "FIRST_PARENT=$PR_HEAD" "$evidence/final-tree.txt"
+          grep -Fx "SECOND_PARENT=$MAIN" "$evidence/final-tree.txt"
+          git checkout --detach "$MAIN"
+          git apply --index --binary "$evidence/final-vs-main.patch"
+          test "$(git write-tree)" = "$TREE"
+          git diff --cached --name-only | sort | cmp "$evidence/expected-paths.txt" -
+          git diff --cached --check
+          git diff --cached --quiet -- .github tests/KNOWN_FAILING_TESTS
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          candidate="$(printf 'T264 exact T263 tree\n' | git -c user.name='CI preview' -c user.email='preview@localhost' commit-tree "$TREE" -p "$PR_HEAD" -p "$MAIN")"
+          git checkout --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py
+  developer:
+    needs: evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [fast, ci]
+    env:
+      SOLIDCRAFT_TEST_RUNNER: nextest
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      SOLIDCRAFT_TEST_JOBS: "2"
+      NEXTEST_TEST_THREADS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify evidence and reconstruct exact tree
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t264.yml
+          out="$RUNNER_TEMP/t264"
+          mkdir -p "$out"
+          for id in 15363727365 15364177057; do
+            curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$out/$id.zip"
+          done
+          cd "$out"
+          printf '%s  %s\n' e49c85fecd8e3ae1f297b9994c5262e41c28381f7afe59988e12b23adc2222d9 15363727365.zip 74b3a0b2d21b258128b35df73ee7bf3a640f671c07c7d9df2aded57fc6fc9b9d 15364177057.zip | sha256sum -c -
+          python3 - <<'PY'
+          import pathlib, zipfile, stat, hashlib
+          for ident, count in [('15363727365',32),('15364177057',19)]:
+              dest=pathlib.Path(ident)
+              with zipfile.ZipFile(ident+'.zip') as z:
+                  entries=z.infolist()
+                  assert len(entries)==count
+                  names=set()
+                  for e in entries:
+                      p=pathlib.PurePosixPath(e.filename)
+                      assert not p.is_absolute() and '..' not in p.parts and len(p.parts)==1
+                      assert not e.is_dir() and not stat.S_ISLNK(e.external_attr>>16)
+                      assert e.filename not in names and e.file_size<10_000_000
+                      names.add(e.filename)
+                  z.extractall(dest)
+              seen=set()
+              for line in (dest/'SHA256SUMS').read_text().splitlines():
+                  digest,name=line.split('  ',1)
+                  name=name.removeprefix('./')
+                  assert name in names and name!='SHA256SUMS' and name not in seen
+                  assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==digest
+                  seen.add(name)
+              assert seen==names-{'SHA256SUMS'}
+          PY
+          cd "$GITHUB_WORKSPACE"
+          upstream=https://github.com/tangency-labs/solidcraft.git
+          git ls-remote "$upstream" refs/heads/main refs/pull/11881/head > "$out/refs.txt"
+          live="$(awk '$2=="refs/heads/main"{print $1}' "$out/refs.txt")"
+          test "$live" = 30c10b28dc7a6d259a09c6a216f651d8e004b53b
+          git fetch --no-tags "$upstream" "$live" "$MAIN"
+          git merge-base --is-ancestor "$MAIN" "$live"
+          printf '%s\n' assets/locales/pending/uk-sync-30-nov.json assets/locales/uk.json | sort > "$out/allowed-drift.txt"
+          git diff --name-only "$MAIN" "$live" | sort | cmp "$out/allowed-drift.txt" -
+          test "$(awk '$2=="refs/pull/11881/head"{print $1}' "$out/refs.txt")" = "$PR_HEAD"
+          git fetch --no-tags "$upstream" "$MAIN" "$OLD_MAIN"
+          audit="$out/15363727365"
+          evidence="$out/15364177057"
+          git rev-list --reverse "$OLD_MAIN..$MAIN" | cmp "$audit/commits.txt" -
+          test "$(wc -l < "$audit/commits.txt")" -eq 14
+          while read -r sha; do
+            git show --format=fuller --stat --patch --binary --diff-merges=first-parent "$sha" | cmp "$audit/$sha.patch" -
+            git diff-tree --root -m --no-commit-id --name-only -r "$sha" | sort -u | cmp "$audit/$sha.paths" -
+          done < "$audit/commits.txt"
+          git diff --name-only "$OLD_MAIN" "$MAIN" | sort | cmp "$audit/net-paths.txt" -
+          grep -Fx "TREE=$TREE" "$evidence/final-tree.txt"
+          grep -Fx "FIRST_PARENT=$PR_HEAD" "$evidence/final-tree.txt"
+          grep -Fx "SECOND_PARENT=$MAIN" "$evidence/final-tree.txt"
+          git checkout --detach "$MAIN"
+          git apply --index --binary "$evidence/final-vs-main.patch"
+          test "$(git write-tree)" = "$TREE"
+          git diff --cached --name-only | sort | cmp "$evidence/expected-paths.txt" -
+          git diff --cached --check
+          git diff --cached --quiet -- .github tests/KNOWN_FAILING_TESTS
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          candidate="$(printf 'T264 exact T263 tree\n' | git -c user.name='CI preview' -c user.email='preview@localhost' commit-tree "$TREE" -p "$PR_HEAD" -p "$MAIN")"
+          git checkout --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py
+      - name: Install software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Toolchain
+        run: |
+          rustup show
+          rustc --version | grep -F '1.99.1'
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          cache-targets: "false"
+          save-if: "false"
+          key: t264-rust-1.99.1
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Official developer gate
+        id: gate
+        shell: bash
+        env:
+          GATE: ${{ matrix.gate }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t264-results"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          cargo nextest --version
+          set +e
+          cargo xtask "$GATE" --base "$MAIN" 2>&1 | tee "$RUNNER_TEMP/t264-results/gate.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          printf 'gate=%s\nexit=%s\ntee=%s\n' "$GATE" "${statuses[0]}" "${statuses[1]}" > "$RUNNER_TEMP/t264-results/status.txt"
+          git diff --binary > "$RUNNER_TEMP/t264-results/working-tree.patch"
+          git status --porcelain > "$RUNNER_TEMP/t264-results/status-git.txt"
+          test -z "$(git status --porcelain)"
+          test "${statuses[1]}" = 0
+          exit "${statuses[0]}"
+      - name: Collect and grade JUnit
+        if: always() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t264-results"
+          mkdir -p "$out"
+          cp tests/KNOWN_FAILING_TESTS "$out/KNOWN_FAILING_TESTS.txt"
+          if test -d target; then
+            while IFS= read -r -d '' report; do
+              dest="$out/reports/$report"
+              mkdir -p "$(dirname "$dest")"
+              cp "$report" "$dest"
+            done < <(find target -name junit.xml -type f -print0)
+          fi
+          if test -d "$out/reports"; then
+            cargo xtask known-failing --junit "$out/reports" 2>&1 | tee "$out/known-failing.log"
+          else
+            echo "NO JUNIT: incomplete test evidence" | tee "$out/known-failing.log"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t264-${{ matrix.gate }}-evidence
+          path: ${{ runner.temp }}/t264-results
+          retention-days: 30
