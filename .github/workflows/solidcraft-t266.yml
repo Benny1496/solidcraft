@@ -1,0 +1,188 @@
+name: SolidCraft Test 266 - WIP Git objects
+on:
+  push:
+    branches: [tests/solidcraft-t266]
+    paths: [.github/workflows/solidcraft-t266.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+  OLD_MAIN: 457cb0c273dbc50d8afb0db89d41134449302579
+  PR_HEAD: ae63b74371eea9a76d29da42540154ce96433e2e
+  TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+jobs:
+  evidence:
+    permissions:
+      contents: write
+      actions: read
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t266'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Parse workflow on GitHub
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import ast, pathlib, re, subprocess, yaml
+          class Strict(yaml.BaseLoader):
+              pass
+          def mapping(loader,node):
+              result={}
+              for k,v in node.value:
+                  key=loader.construct_object(k)
+                  assert key not in result
+                  result[key]=loader.construct_object(v)
+              return result
+          Strict.add_constructor('tag:yaml.org,2002:map',mapping)
+          doc=yaml.load(pathlib.Path('.github/workflows/solidcraft-t266.yml').read_text(),Loader=Strict)
+          assert doc['permissions']=={'contents':'read','actions':'read'}
+          assert set(doc['jobs'])=={'evidence'}
+          assert doc['jobs']['evidence']['permissions']=={'contents':'write','actions':'read'}
+          for job in doc['jobs'].values():
+              for step in job['steps']:
+                  if 'run' in step:
+                      script=step['run']
+                      subprocess.run(['bash','-n'],input=script,text=True,check=True)
+                      for block in re.findall(r"^python3 - <<'PY'\n(.*?)^PY$",script,re.M|re.S):
+                          ast.parse(block)
+          PY
+      - name: Verify evidence and reconstruct exact tree
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PR_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t266.yml
+          out="$RUNNER_TEMP/t266"
+          mkdir -p "$out"
+          for id in 15363727365 15364177057; do
+            curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" -o "$out/$id.zip"
+          done
+          cd "$out"
+          printf '%s  %s\n' e49c85fecd8e3ae1f297b9994c5262e41c28381f7afe59988e12b23adc2222d9 15363727365.zip 74b3a0b2d21b258128b35df73ee7bf3a640f671c07c7d9df2aded57fc6fc9b9d 15364177057.zip | sha256sum -c -
+          python3 - <<'PY'
+          import pathlib, zipfile, stat, hashlib
+          for ident, count in [('15363727365',32),('15364177057',19)]:
+              dest=pathlib.Path(ident)
+              with zipfile.ZipFile(ident+'.zip') as z:
+                  entries=z.infolist()
+                  assert len(entries)==count
+                  names=set()
+                  for e in entries:
+                      p=pathlib.PurePosixPath(e.filename)
+                      assert not p.is_absolute() and '..' not in p.parts and len(p.parts)==1
+                      assert not e.is_dir() and not stat.S_ISLNK(e.external_attr>>16)
+                      assert e.filename not in names and e.file_size<10_000_000
+                      names.add(e.filename)
+                  z.extractall(dest)
+              seen=set()
+              for line in (dest/'SHA256SUMS').read_text().splitlines():
+                  digest,name=line.split('  ',1)
+                  name=name.removeprefix('./')
+                  assert name in names and name!='SHA256SUMS' and name not in seen
+                  assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==digest
+                  seen.add(name)
+              assert seen==names-{'SHA256SUMS'}
+          PY
+          cd "$GITHUB_WORKSPACE"
+          upstream=https://github.com/tangency-labs/solidcraft.git
+          git ls-remote "$upstream" refs/heads/main refs/pull/11881/head > "$out/refs.txt"
+          test "$(awk '$2=="refs/pull/11881/head"{print $1}' "$out/refs.txt")" = "$PR_HEAD"
+          git fetch --no-tags "$upstream" "$MAIN" "$OLD_MAIN"
+          audit="$out/15363727365"
+          evidence="$out/15364177057"
+          git rev-list --reverse "$OLD_MAIN..$MAIN" | cmp "$audit/commits.txt" -
+          test "$(wc -l < "$audit/commits.txt")" -eq 14
+          while read -r sha; do
+            git show --format=fuller --stat --patch --binary --diff-merges=first-parent "$sha" | cmp "$audit/$sha.patch" -
+            git diff-tree --root -m --no-commit-id --name-only -r "$sha" | sort -u | cmp "$audit/$sha.paths" -
+          done < "$audit/commits.txt"
+          git diff --name-only "$OLD_MAIN" "$MAIN" | sort | cmp "$audit/net-paths.txt" -
+          grep -Fx "TREE=$TREE" "$evidence/final-tree.txt"
+          grep -Fx "FIRST_PARENT=$PR_HEAD" "$evidence/final-tree.txt"
+          grep -Fx "SECOND_PARENT=$MAIN" "$evidence/final-tree.txt"
+          git checkout --detach "$MAIN"
+          git apply --index --binary "$evidence/final-vs-main.patch"
+          test "$(git write-tree)" = "$TREE"
+          git diff --cached --name-only | sort | cmp "$evidence/expected-paths.txt" -
+          git diff --cached --check
+          git diff --cached --quiet -- .github tests/KNOWN_FAILING_TESTS
+          git diff --quiet
+          test -z "$(git ls-files --others --exclude-standard)"
+          curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/15374415537/zip" -o "$out/t265.zip"
+          printf '%s  %s\n' f42496b793be45130a8927bcb679084f62fd7e7bae8197cc6ba797d4d2f0d869 "$out/t265.zip" | sha256sum -c -
+          export OUT="$out"
+          python3 - <<'PY'
+          import os, pathlib, subprocess, hashlib, json, base64, zipfile, urllib.request, stat
+          out=pathlib.Path(os.environ['OUT'])
+          def git(*args):
+              return subprocess.check_output(['git',*args])
+          tree=os.environ['TREE']
+          parents=[os.environ['PR_HEAD'],os.environ['MAIN']]
+          paths=git('diff','--cached','--name-only').decode().splitlines()
+          expected=sorted(['crates/engine/src/cmd/'+n+'.rs' for n in ['bom_tests','drawing_balloon_tests','drawing_table_tests','drawing_view_tests']]+['crates/engine/src/tests.rs']+['tests/fixtures/w23-assembly-sheet/'+n for n in ['README.md','assembly.json','cases.json','validate.py']])
+          assert sorted(paths)==expected
+          verified=[]
+          with zipfile.ZipFile(out/'t265.zip') as z:
+              entries=z.infolist()
+              names=[e.filename for e in entries]
+              assert len(names)==len(set(names))
+              assert sum(e.file_size for e in entries)<20_000_000
+              assert all(not e.is_dir() and not stat.S_ISLNK(e.external_attr>>16) and len(pathlib.PurePosixPath(e.filename).parts)==1 and not pathlib.PurePosixPath(e.filename).is_absolute() for e in entries)
+              m=json.loads(z.read('manifest.json'))
+              assert m['tree']==tree and m['parents']==parents
+              assert m['base_tree']==git('rev-parse',parents[1]+'^{tree}').decode().strip()
+              assert sorted(f['path'] for f in m['files'])==expected
+              seen={'manifest.json'}
+              for f in m['files']:
+                  mode,sha,stage=git('ls-files','-s','--',f['path']).decode().split('\t')[0].split()
+                  assert stage=='0' and mode==f['mode'] and sha==f['sha'] and mode in ('100644','100755')
+                  assert len(f['chunks'])==len(set(f['chunks'])) and not seen.intersection(f['chunks'])
+                  seen.update(f['chunks'])
+                  data=b''.join(base64.b64decode(z.read(n),validate=True) for n in f['chunks'])
+                  assert data==git('cat-file','blob',sha)
+                  assert hashlib.sha256(data).hexdigest()==f['sha256']
+                  assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==sha
+                  verified.append((f,data))
+              assert seen==set(names)
+          assert git('write-tree').decode().strip()==tree
+          root=os.environ['GITHUB_API_URL']+'/repos/Benny1496/solidcraft'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):
+                  return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def api(method,path,body=None):
+              assert (method=='POST' and path in ('/git/blobs','/git/trees','/git/commits')) or (method=='GET' and path.startswith(('/git/commits/','/git/ref/heads/')))
+              req=urllib.request.Request(root+path,data=None if body is None else json.dumps(body).encode(),method=method,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'})
+              with opener.open(req,timeout=60) as res:
+                  return json.load(res)
+          ref='/git/ref/heads/tests/w23-assembly-sheet-20261104'
+          assert api('GET',ref)['object']['sha']==parents[0]
+          assert api('GET','/git/commits/'+parents[1])['tree']['sha']==m['base_tree']
+          items=[]
+          for f,data in verified:
+              b=api('POST','/git/blobs',{'content':base64.b64encode(data).decode(),'encoding':'base64'})
+              assert b['sha']==f['sha']
+              items.append({'path':f['path'],'mode':f['mode'],'type':'blob','sha':b['sha']})
+          t=api('POST','/git/trees',{'base_tree':m['base_tree'],'tree':items})
+          assert t['sha']==tree
+          c=api('POST','/git/commits',{'message':'test(drawings): integrate W23 assembly sheet tests (WIP)','tree':tree,'parents':parents})
+          check=api('GET','/git/commits/'+c['sha'])
+          assert check['tree']['sha']==tree and [x['sha'] for x in check['parents']]==parents
+          assert api('GET',ref)['object']['sha']==parents[0]
+          result={'commit':c['sha'],'tree':tree,'parents':parents,'files':items,'pr_ref_unchanged':True}
+          (out/'wip-result.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wip-object-evidence
+          path: ${{ runner.temp }}/t266/wip-result.json
+          retention-days: 30
