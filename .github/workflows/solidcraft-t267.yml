@@ -1,0 +1,132 @@
+name: SolidCraft Test 267 - static integration and layers
+on:
+  push:
+    branches: [tests/solidcraft-t267]
+    paths: [.github/workflows/solidcraft-t267.yml]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MAIN: 5eebacbb3e6f62755a07c5c02add4c7a5a12f377
+      BASE: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+      PR_HEAD: c4fefe55c0531e6c3c9aa69251a1ef612261ef08
+      TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Audit and integrate exact pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t267
+          out="$RUNNER_TEMP/t267"
+          mkdir -p "$out"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git fetch --no-tags https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse "$PR_HEAD^{tree}")" = "$TREE"
+          test "$(git merge-base "$PR_HEAD" "$MAIN")" = "$BASE"
+          git rev-list --reverse --topo-order "$BASE..$MAIN" > "$out/commits.txt"
+          test "$(wc -l < "$out/commits.txt")" -eq 24
+          git diff --name-only "$BASE" "$MAIN" | LC_ALL=C sort > "$out/drift.txt"
+          cat > "$out/expected-drift.txt" <<'EOF'
+          assets/locales/pending/hole-remember-last.json
+          assets/locales/pending/uk-sync-30-nov.json
+          assets/locales/uk.json
+          attribution/pending/hole-remember-last.md
+          crates/doc/src/sheet_surface_convert.rs
+          crates/doc/src/sheet_surface_cuts.rs
+          crates/engine/src/cmd/sheet_recognize_tests.rs
+          crates/io/src/dxf.rs
+          crates/io/src/dxf/source_import.rs
+          crates/io/src/dxf/text_entity.rs
+          crates/io/src/dxf/text_value.rs
+          crates/kernel/src/helix.rs
+          crates/kernel/src/tests.rs
+          crates/ui-egui/src/dialogs.rs
+          crates/ui-egui/src/dialogs_dense.rs
+          crates/ui-egui/src/hole_place_ui_tests.rs
+          crates/ui-egui/src/hole_presets.rs
+          crates/ui-egui/src/lib.rs
+          crates/ui-egui/src/prefs/fields/unpaged.rs
+          docs/control-protocol.md
+          solidcore/crates/solidcore/src/surface/procedural_sweep.rs
+          solidcore/crates/solidcore/src/surface/surface/p2.rs
+          solidcore/crates/solidcore/src/sweep/screw.rs
+          solidcore/crates/solidcore/tests/check_memo_incremental.rs
+          solidcore/crates/solidcore/tests/screw_sweep.rs
+          solidcore/docs/procedural-sweep.md
+          EOF
+          diff -u "$out/expected-drift.txt" "$out/drift.txt"
+          cat > "$out/expected-paths.txt" <<'EOF'
+          crates/engine/src/cmd/bom_tests.rs
+          crates/engine/src/cmd/drawing_balloon_tests.rs
+          crates/engine/src/cmd/drawing_table_tests.rs
+          crates/engine/src/cmd/drawing_view_tests.rs
+          crates/engine/src/tests.rs
+          tests/fixtures/w23-assembly-sheet/README.md
+          tests/fixtures/w23-assembly-sheet/assembly.json
+          tests/fixtures/w23-assembly-sheet/cases.json
+          tests/fixtures/w23-assembly-sheet/validate.py
+          EOF
+          while read -r sha; do
+            git show --format=fuller --stat --patch --binary --diff-merges=first-parent "$sha" > "$out/$sha.patch"
+            git diff-tree --root -m --no-commit-id --name-only -r "$sha" | LC_ALL=C sort -u > "$out/$sha.paths"
+            test -z "$(comm -12 "$out/expected-paths.txt" "$out/$sha.paths")"
+          done < "$out/commits.txt"
+          git checkout --detach "$PR_HEAD"
+          git -c user.name='T267 validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$(git rev-parse HEAD^1)" = "$PR_HEAD"
+          test "$(git rev-parse HEAD^2)" = "$MAIN"
+          git diff --name-only "$MAIN" HEAD | LC_ALL=C sort > "$out/actual-paths.txt"
+          diff -u "$out/expected-paths.txt" "$out/actual-paths.txt"
+          while read -r path; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "$PR_HEAD:$path")"
+          done < "$out/expected-paths.txt"
+          git diff --check "$MAIN" HEAD
+          git diff --binary "$MAIN" HEAD > "$out/candidate.patch"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py | tee "$out/validator.txt"
+          test -z "$(git status --porcelain)"
+          sha256sum "$out"/*.patch > "$out/patch-sha256.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t267-integration
+          path: ${{ runner.temp }}/t267
+      - name: Official layers on the exact audited candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t267-layers"
+          mkdir -p "$out"
+          test "$(git rev-parse HEAD)" = "$(sed -n '1p' "$RUNNER_TEMP/t267/candidate.txt")"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$GITHUB_REF" != refs/heads/main
+          git show -s --format='%H%n%T%n%P' HEAD | tee "$out/candidate.txt"
+          nproc; free -h; df -h .
+          rustc --version
+          set +e
+          cargo xtask layers 2>&1 | tee "$out/layers.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'layers=%s tee=%s\n' "${codes[@]}" > "$out/status.txt"
+          test -z "$(git status --porcelain)"
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t267-layers
+          path: ${{ runner.temp }}/t267-layers
