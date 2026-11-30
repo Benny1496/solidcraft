@@ -1,0 +1,290 @@
+name: SolidCraft Test 268 - static integration and layers
+on:
+  push:
+    branches: [tests/solidcraft-t268]
+    paths: [.github/workflows/solidcraft-t268.yml]
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t268'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LC_ALL: C
+      MAIN: 3e4acd17f77c960f7eb697d20ec8d76920f95676
+      BASE: 39ae7da961b34d9b2430bc9e512c360e9e46069a
+      PR_HEAD: c4fefe55c0531e6c3c9aa69251a1ef612261ef08
+      TREE: 46a29634e145dc92125fcc83d7aaa0692c4d9aa5
+    steps:
+      - name: Initialize diagnostic evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t268
+          mkdir -p "$RUNNER_TEMP/t268" "$RUNNER_TEMP/t268-layers"
+          printf 'not started\n' > "$RUNNER_TEMP/t268/state.txt"
+          printf 'not started\n' > "$RUNNER_TEMP/t268-layers/state.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Audit and integrate exact pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t268
+          out="$RUNNER_TEMP/t268"
+          mkdir -p "$out"
+          printf 'started\n' > "$out/state.txt"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/exit.txt"; exit "$rc"' EXIT
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-before.txt"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          live_main="$(cut -f1 "$out/live-main-before.txt")"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live_main"
+          test "$(git rev-parse FETCH_HEAD)" = "$live_main"
+          git merge-base --is-ancestor "$MAIN" "$live_main"
+          git fetch --no-tags https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          test "$(git rev-parse "$PR_HEAD^{tree}")" = "$TREE"
+          test "$(git merge-base "$PR_HEAD" "$MAIN")" = "$BASE"
+          git rev-list --reverse --topo-order "$BASE..$MAIN" > "$out/commits.txt"
+          test "$(wc -l < "$out/commits.txt")" -eq 42
+          git rev-list "39ae7da961b34d9b2430bc9e512c360e9e46069a..5eebacbb3e6f62755a07c5c02add4c7a5a12f377" | LC_ALL=C sort > "$out/historical-commits.txt"
+          test "$(wc -l < "$out/historical-commits.txt")" -eq 24
+          git merge-base --is-ancestor 5eebacbb3e6f62755a07c5c02add4c7a5a12f377 "$MAIN"
+          git rev-list "5eebacbb3e6f62755a07c5c02add4c7a5a12f377..$MAIN" > "$out/new-commits.txt"
+          test "$(wc -l < "$out/new-commits.txt")" -eq 18
+          LC_ALL=C sort "$out/commits.txt" > "$out/commits-sorted.txt"
+          cat > "$out/expected-commits.txt" <<'EOF'
+          0007f4a2388807f65adf86cf669789e93b0c64a9
+          116554fb5e613c41d7d00c78285c30a73d723e21
+          120a590f2c5b13156191460b2043d9d45a5e2a16
+          170a0d347f816e1268dce36892f34d6b01b1f2f3
+          1c70d9df360f1ea3cd6c7ef3c7e37d081226a9f3
+          1dd3ffdb8de5350fbdf0ad7dc71efed7166fde50
+          1e6ee0d252f2d9ac29a31620897ec1e850edc7c2
+          1ef0e302afd72bf556ea78c7da1ce39b9a666d2d
+          30c10b28dc7a6d259a09c6a216f651d8e004b53b
+          30ff4835c56fa6bb9699f5c3cdf44e3eab51fb19
+          34bedb6cd37e1a7f10f1a419502179a41d1bb811
+          3ad88c8184f081694f401eb83fcdbfa5a0eb2b13
+          3e4acd17f77c960f7eb697d20ec8d76920f95676
+          440953d29bf4a4fcff9e112d463325e13d99732b
+          4dfbe198b006d02298fa594f9ef40617e16e3e5a
+          5eebacbb3e6f62755a07c5c02add4c7a5a12f377
+          63868d3e2b49188d1fe634b7c96d76ef1e487565
+          63e1202de428a55215cabb1609a687e4cdd146fc
+          65cfa3c31cce329680d1abebc7fb5a9f9b70e326
+          664d083037212cb38517b8f20fce0224b34f162a
+          6b252d1339058654d8f3b31f6a35f11666f2db8d
+          7635caeb69af3ce7612859c9575d62aaecb598c4
+          767523d73e88de97f4d77a8349ebf20829e18e4d
+          77027ada6e399e2b1fd99b7668e5d9408acf5736
+          80fe8dd077bf45a118cebdb04e6e2420e843ac32
+          84ce80da5a3f256206f146b89ee8a49c751e2b46
+          a087e9dd8b0e08cd751c9b7c2649fba34f2e264a
+          a26d4dda8ba7c34ec85272648c60183ec74f44d1
+          a28e225889dc19571758c18f559827af14938f91
+          a2e81452f1810ae7bba52d2c72ff9bfc373cfc02
+          ab96da5c6da6bd3022576e2f5982b7b5c43aac0e
+          ac335b24ded4471a15feaae9008dde5cb47b4abb
+          ae3641aad137bdf220a47a2142286de015fb3745
+          b3719cab3059837e5d59a1a08bef3decd5029190
+          c0ceb41001ca18e4496ca8d5a20778928ce8cd32
+          c25f36097d63ebb5295525df8ebc60311e17f1a7
+          c47582266c49bdd5be21b24d10dd59aba39136bc
+          c56baf67c8d07f5c720bf2a1723ab497bceb9be7
+          c9a6d5b138093812dd297e21cbf067ffc76d7cab
+          cda072867194462b5074e162a1f5816c0841bcaa
+          cdfa5215c53b0c4215a2cb791a9833d8dd1ea437
+          ea2ec60592906bf8864ea3c347ff64ee4521107d
+          EOF
+          diff -u "$out/expected-commits.txt" "$out/commits-sorted.txt"
+          git diff --no-renames --name-only "$BASE" "$MAIN" | LC_ALL=C sort > "$out/drift.txt"
+          cat > "$out/expected-drift.txt" <<'EOF'
+          assets/locales/pending/hole-remember-last.json
+          assets/locales/pending/uk-sync-30-nov.json
+          assets/locales/uk.json
+          attribution/pending/hole-remember-last.md
+          crates/doc/src/sheet_surface_convert.rs
+          crates/doc/src/sheet_surface_cuts.rs
+          crates/engine/src/cmd/sheet_recognize_tests.rs
+          crates/io/src/dxf.rs
+          crates/io/src/dxf/source_import.rs
+          crates/io/src/dxf/text_entity.rs
+          crates/io/src/dxf/text_value.rs
+          crates/kernel/src/helix.rs
+          crates/kernel/src/tests.rs
+          crates/ui-egui/src/dialogs.rs
+          crates/ui-egui/src/dialogs_dense.rs
+          crates/ui-egui/src/hole_place_ui_tests.rs
+          crates/ui-egui/src/hole_presets.rs
+          crates/ui-egui/src/lib.rs
+          crates/ui-egui/src/prefs/fields/unpaged.rs
+          docs/control-protocol.md
+          solidcore/crates/goldens/expected/blend.fillet_executive_p3.jsonl
+          solidcore/crates/goldens/expected/curve.ellipse_p1.jsonl
+          solidcore/crates/goldens/expected/curve.ellipse_p2.jsonl
+          solidcore/crates/goldens/expected/primitive.api_curves.jsonl
+          solidcore/crates/goldens/expected/surface.cone_p2.jsonl
+          solidcore/crates/goldens/expected/surface.plane_p2.jsonl
+          solidcore/crates/goldens/expected/surface.surf_of_extrusion_p1.jsonl
+          solidcore/crates/goldens/src/certify/trim_tolerance.rs
+          solidcore/crates/goldens/src/certify/trim_tolerance_rows.jsonl
+          solidcore/crates/goldens/src/wr459_rows.rs
+          solidcore/crates/goldens/src/wr459_rows/main_lines.jsonl
+          solidcore/crates/solidcore/src/curve/ellipse/p2.rs
+          solidcore/crates/solidcore/src/curve/from_parameters.rs
+          solidcore/crates/solidcore/src/curve/step_edge.rs
+          solidcore/crates/solidcore/src/nurbs/network.rs
+          solidcore/crates/solidcore/src/surface/plane/p2.rs
+          solidcore/crates/solidcore/src/surface/procedural_sweep.rs
+          solidcore/crates/solidcore/src/surface/surface/p2.rs
+          solidcore/crates/solidcore/src/sweep/screw.rs
+          solidcore/crates/solidcore/tests/check_memo_incremental.rs
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-cut-weld.bodies.json.gz
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-cut-weld.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-cut-weld.json
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-intersect-weld.bodies.json.gz
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-intersect-weld.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-intersect-weld.json
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-union-weld.bodies.json.gz
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-union-weld.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-hull-union-weld.json
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-long-weld-1-5e-6-off-parallel.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-long-weld-1-5e-6-off-parallel.json
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-cut-hull.bodies.json.gz
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-cut-hull.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-cut-hull.json
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-intersect-hull.bodies.json.gz
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-intersect-hull.jpg
+          solidcore/crates/solidcore/tests/kernel_cases/booleans/24194-weld-intersect-hull.json
+          solidcore/crates/solidcore/tests/screw_sweep.rs
+          solidcore/docs/procedural-sweep.md
+          solidcore/docs/ssi.md
+          solidcore/plan/findings/surface.surf_of_extrusion_p1--24194-flat-ellipse-generator-angles.md
+          solidcore/plan/upstream-issues/WR-24194--an-ellipse-point-s-angle-is-read-off-the-affine-frame-not-its-foot.md
+          EOF
+          diff -u "$out/expected-drift.txt" "$out/drift.txt"
+          cat > "$out/expected-paths.txt" <<'EOF'
+          crates/engine/src/cmd/bom_tests.rs
+          crates/engine/src/cmd/drawing_balloon_tests.rs
+          crates/engine/src/cmd/drawing_table_tests.rs
+          crates/engine/src/cmd/drawing_view_tests.rs
+          crates/engine/src/tests.rs
+          tests/fixtures/w23-assembly-sheet/README.md
+          tests/fixtures/w23-assembly-sheet/assembly.json
+          tests/fixtures/w23-assembly-sheet/cases.json
+          tests/fixtures/w23-assembly-sheet/validate.py
+          EOF
+          while read -r sha; do
+            git show --no-renames --no-ext-diff --no-textconv --format=fuller --stat --patch --binary --diff-merges=first-parent "$sha" > "$out/$sha.patch"
+            git show --no-renames --format= --name-only --diff-merges=first-parent "$sha" | LC_ALL=C sort -u > "$out/$sha.paths"
+            comm -12 "$out/expected-paths.txt" "$out/$sha.paths" > "$out/$sha.overlap"
+          done < "$out/commits.txt"
+          comm -12 "$out/expected-paths.txt" "$out/drift.txt" > "$out/net-overlap.txt"
+          test ! -s "$out/net-overlap.txt"
+          git checkout --detach "$PR_HEAD"
+          git -c user.name='T268 validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$(git rev-parse HEAD^1)" = "$PR_HEAD"
+          test "$(git rev-parse HEAD^2)" = "$MAIN"
+          git diff --no-renames --name-only "$MAIN" HEAD | LC_ALL=C sort > "$out/actual-paths.txt"
+          diff -u "$out/expected-paths.txt" "$out/actual-paths.txt"
+          cat > "$out/expected-blobs.txt" <<'EOF'
+          bce84c3fc9e237dea66b5ed1cb5f17501444dad1 crates/engine/src/cmd/bom_tests.rs
+          774c4ee87c188652a7a7b09bd727d8c9b071764d crates/engine/src/cmd/drawing_balloon_tests.rs
+          a1820627d729e504e2294cfee2011e641828e0c9 crates/engine/src/cmd/drawing_table_tests.rs
+          48673cd77f993772615c26ca038abc5db1cbe03b crates/engine/src/cmd/drawing_view_tests.rs
+          0a442f884a77bef1b0405eb434104afe69696bb4 crates/engine/src/tests.rs
+          996054a941df730cb735a5ccb6b17793d3b74b1c tests/fixtures/w23-assembly-sheet/assembly.json
+          b595af1237a2fda061c05be1c77dd2a915fc1c6c tests/fixtures/w23-assembly-sheet/cases.json
+          aad470020a03d19356ab17b64f836450dbf6fb45 tests/fixtures/w23-assembly-sheet/README.md
+          aede9373c242c13f68c2ccb1ef5fcfc19861050f tests/fixtures/w23-assembly-sheet/validate.py
+          EOF
+          while read -r blob path; do
+            test "$(git rev-parse "HEAD:$path")" = "$blob"
+            test "$(git rev-parse "$PR_HEAD:$path")" = "$blob"
+            printf '%s %s\n' "$blob" "$path"
+          done < "$out/expected-blobs.txt" > "$out/verified-blobs.txt"
+          test "$(wc -l < "$out/verified-blobs.txt")" -eq 9
+          git diff --raw --no-renames --no-ext-diff --no-textconv --no-abbrev "$BASE" "$PR_HEAD" > "$out/pr-raw.txt"
+          git diff --raw --no-renames --no-ext-diff --no-textconv --no-abbrev "$MAIN" HEAD > "$out/candidate-raw.txt"
+          diff -u "$out/pr-raw.txt" "$out/candidate-raw.txt"
+          awk '$1 != ":100644" && $1 != ":000000" {exit 1} $2 != "100644" {exit 1} $5 != "M" && $5 != "A" {exit 1} END {if (NR != 9) exit 1}' "$out/candidate-raw.txt"
+          git diff --no-renames --no-ext-diff --check "$MAIN" HEAD
+          git diff --no-renames --no-ext-diff --no-textconv --binary "$MAIN" HEAD > "$out/candidate.patch"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py | tee "$out/validator.txt"
+          git status --porcelain --untracked-files=all > "$out/worktree.txt"
+          test ! -s "$out/worktree.txt"
+          sha256sum "$out"/*.patch > "$out/patch-sha256.txt"
+          printf 'passed\n' > "$out/state.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t268-integration
+          path: ${{ runner.temp }}/t268
+          if-no-files-found: error
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal 2>&1 | tee "$RUNNER_TEMP/t268-layers/rust-install.log"
+      - name: Official layers on the exact audited candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t268-layers"
+          mkdir -p "$out"
+          printf 'started\n' > "$out/state.txt"
+          trap 'rc=$?; printf "exit=%s\n" "$rc" > "$out/exit.txt"; exit "$rc"' EXIT
+          test "$GITHUB_REPOSITORY" = Benny1496/solidcraft
+          test "$(git rev-parse HEAD)" = "$(sed -n '1p' "$RUNNER_TEMP/t268/candidate.txt")"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$GITHUB_REF" = refs/heads/tests/solidcraft-t268
+          git status --porcelain --untracked-files=all > "$out/worktree-before.txt"
+          test ! -s "$out/worktree-before.txt"
+          git show -s --format='%H%n%T%n%P' HEAD | tee "$out/candidate.txt"
+          nproc; free -h; df -h .
+          rustc +1.99.1 --version | tee "$out/rust-version.txt"
+          test "$(rustc +1.99.1 --version | cut -d" " -f2)" = 1.99.1
+          set +e
+          cargo +1.99.1 xtask layers 2>&1 | tee "$out/layers.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'layers=%s tee=%s\n' "${codes[@]}" > "$out/status.txt"
+          clean_status=0
+          git status --porcelain --untracked-files=all > "$out/worktree-after.txt" || clean_status=$?
+          test ! -s "$out/worktree-after.txt" || clean_status=1
+          baseline_status=0
+          grep -Fx "judging what this tree adds to ${MAIN:0:10} (merge base with origin/main)" "$out/layers.log" || baseline_status=$?
+          printf 'baseline=%s clean=%s\n' "$baseline_status" "$clean_status" >> "$out/status.txt"
+          git ls-remote --exit-code https://github.com/tangency-labs/solidcraft.git refs/heads/main > "$out/live-main-after.txt"
+          live_main="$(cut -f1 "$out/live-main-after.txt")"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git "$live_main"
+          test "$(git rev-parse FETCH_HEAD)" = "$live_main"
+          git merge-base --is-ancestor "$MAIN" "$live_main"
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git ls-remote --exit-code https://github.com/Benny1496/solidcraft.git refs/heads/tests/w23-assembly-sheet-20261104 | cut -f1)" = "$PR_HEAD"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate-after.txt"
+          diff -u "$RUNNER_TEMP/t268/candidate.txt" "$out/candidate-after.txt"
+          test "$(git merge-base HEAD origin/main)" = "$MAIN"
+          test "$clean_status" -eq 0
+          test "$baseline_status" -eq 0
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+          printf 'passed\n' > "$out/state.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: t268-layers
+          path: ${{ runner.temp }}/t268-layers
+          if-no-files-found: error
