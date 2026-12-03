@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use solidcore::error::nurbs::nlib_number;
 use solidcore::nurbs::basis_basic as bb;
 use solidcore::nurbs::geom::Interval;
 use solidcore::nurbs::knots::{KnotVector, Side};
@@ -119,7 +120,9 @@ fn rust_err(e: &SolidError) -> Output {
         return d;
     }
     match e {
-        SolidError::Nlib { code, .. } => Output::err(format!("nlib_{}", code.code())),
+        e if nlib_number(e).is_some() => {
+            Output::err(format!("nlib_{}", nlib_number(e).unwrap_or_default()))
+        }
         other => Output::err(format!("rust: {other}")),
     }
 }
@@ -476,7 +479,7 @@ fn gen_clamped_for_make(
 fn gen_make(rng: &mut Rng) -> Inputs {
     let mode = rng.unit();
     // Ends that differ by less than NL_PTOL are not rescaled; with degree 0 upstream
-    // then reads past U[m] (see plan/findings.md), so that mode uses degrees >= 1.
+    // then reads past U[m], so that mode uses degrees >= 1.
     let min_deg = u64::from((0.45..0.55).contains(&mode));
     let p = (min_deg + rng.below(6 - min_deg)) as usize;
     let q = (min_deg + rng.below(6 - min_deg)) as usize;

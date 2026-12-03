@@ -1,15 +1,15 @@
 //! A tightly framed, view-aligned union of the projected body meshes.
 
 use serde_json::Value;
-use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::Vec3;
 
 use super::CommandSpec;
 use crate::params::bad;
-use crate::render::{Camera, StandardView};
 use crate::schema::silhouette::{SilhouetteParams, SilhouetteProjection, SilhouetteResult};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Session};
+use solidcraft_viewport::{Camera, StandardView};
 
 const CMD: &str = "inspect.silhouette";
 const CONTRACT: TypedContract<SilhouetteParams> = TypedContract::new();
