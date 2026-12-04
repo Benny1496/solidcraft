@@ -1,0 +1,235 @@
+name: SolidCraft T309 - staged W23 engine build
+on:
+  push:
+    branches: [tests/solidcraft-t309]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 41943d3526b02304f1955211bc0cbd8a06558d85
+  CANDIDATE_COMMIT: 35420dba5c6c2b92da81321d362a73b46296ff72
+  CANDIDATE_TREE: 0b260a43bff901cfedd754b4c16494d83a4c5905
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  LC_ALL: C
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  warm:
+    name: T309 Kernel and plugin dependencies
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t309'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate workflow fixtures and setup runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$GITHUB_WORKSPACE/tests/fixtures/t309"
+          bash -n "$f/build.sh"
+          bash -n "$f/rustc-gate.sh"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "$f/driver.py"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t309.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh)"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t309-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          out="$RUNNER_TEMP/t309/results-warm"
+          mkdir -p "$out"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Download exact T307 candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15876464011'
+          run-id: '47401161508'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t309/input
+          digest-mismatch: error
+      - name: Compile warm stage and seal payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/t309/build.sh warm
+      - name: Persist completed checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-checkpoint-warm-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/checkpoint-warm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Seal final evidence for warm
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t309/results-warm"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence for warm
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-results-warm-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/results-warm
+          if-no-files-found: error
+          retention-days: 14
+  deps:
+    name: T309 Remaining engine test dependencies
+    needs: warm
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t309'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate workflow fixtures and setup runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$GITHUB_WORKSPACE/tests/fixtures/t309"
+          bash -n "$f/build.sh"
+          bash -n "$f/rustc-gate.sh"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "$f/driver.py"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t309.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh)"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t309-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          out="$RUNNER_TEMP/t309/results-deps"
+          mkdir -p "$out"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Download verified previous build checkpoint
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: t309-checkpoint-warm-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/checkpoint-input
+          digest-mismatch: error
+      - name: Compile deps stage and seal payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/t309/build.sh deps
+      - name: Persist completed checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-checkpoint-deps-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/checkpoint-deps
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Seal final evidence for deps
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t309/results-deps"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence for deps
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-results-deps-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/results-deps
+          if-no-files-found: error
+          retention-days: 14
+  final:
+    name: T309 Engine test binary and reusable archive
+    needs: deps
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t309'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate workflow fixtures and setup runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$GITHUB_WORKSPACE/tests/fixtures/t309"
+          bash -n "$f/build.sh"
+          bash -n "$f/rustc-gate.sh"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "$f/driver.py"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t309.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh)"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t309-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          out="$RUNNER_TEMP/t309/results-final"
+          mkdir -p "$out"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Download verified previous build checkpoint
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: t309-checkpoint-deps-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/checkpoint-input
+          digest-mismatch: error
+      - name: Compile final stage and seal payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/t309/build.sh final
+      - name: Persist reusable engine archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-engine-archive-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309-archive
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Seal final evidence for final
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t309/results-final"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence for final
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t309-results-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t309/results-final
+          if-no-files-found: error
+          retention-days: 14
