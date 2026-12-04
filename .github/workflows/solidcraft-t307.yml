@@ -1,0 +1,114 @@
+name: SolidCraft T307 - W23 current-main integration and static checks
+on:
+  push:
+    branches: [tests/solidcraft-t307]
+permissions:
+  contents: read
+env:
+  MAIN: 41943d3526b02304f1955211bc0cbd8a06558d85
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  LC_ALL: C
+jobs:
+  integration:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t307'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reproduce reviewed W23 on exact Main
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t307/results"
+          mkdir -p "$out"
+          patch="$GITHUB_WORKSPACE/tests/fixtures/t307/candidate.patch"
+          test "$(git hash-object "$patch")" = b8dff5bbe54da26293204d050293b00f12a07bf5
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t307.yml tests/fixtures/t307/candidate.patch)"
+          src="$RUNNER_TEMP/t307-source"
+          git init "$src"
+          cd "$src"
+          git config core.autocrlf false
+          git config user.name 'T307 validation'
+          git config user.email 'validation@example.invalid'
+          git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git checkout --detach "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          test "$(git rev-parse HEAD:crates/engine/src/cmd/bom_tests.rs)" = c69890f5423d7fe0dd76c75616a8e43d98b00065
+          test "$(git rev-parse HEAD:crates/engine/src/cmd/drawing_balloon_tests.rs)" = 7eafccc7e90635d1111a175f72ac5ef2e4c748d0
+          test "$(git rev-parse HEAD:crates/engine/src/cmd/drawing_table_tests.rs)" = 9b6074841098fa3d3e1b7f97c8f6f99549b072cb
+          test "$(git rev-parse HEAD:crates/engine/src/cmd/drawing_view_tests.rs)" = 8c996120bda61183b957b066b87346ee1fa0a0cf
+          test "$(git rev-parse HEAD:crates/engine/src/tests.rs)" = 50abfc37ad9bc3e5f01653586cfdd09d94ff219f
+          git apply --check --index "$patch"
+          git apply --index "$patch"
+          git diff --cached --check
+          git diff --cached --numstat | tee "$out/initial-numstat.tsv"
+          git diff --cached --binary > "$out/initial-candidate.patch"
+          { date -u; free -h; df -h .; } > "$out/runtime.txt"
+      - name: Format and validate the ten W23 test definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t307/results"
+          cd "$RUNNER_TEMP/t307-source"
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+          rustfmt +1.99.1 --edition 2024 --config skip_children=true crates/engine/src/cmd/drawing_table_tests.rs
+          git add crates/engine/src/cmd/drawing_table_tests.rs
+          git diff --cached --check
+          git diff --cached --numstat > "$out/final-numstat.tsv"
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, re, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          fixture = pathlib.Path('tests/fixtures/w23-assembly-sheet')
+          contract = json.loads((fixture/'cases.json').read_text())
+          names = [name for group in contract['already_native'].values() for name in group]
+          assert len(names) == len(set(names)) == 10, names
+          assert all(case['runtime_status'] == 'NOT_RUN' for case in contract['cases'])
+          expected = set(contract['already_native']) | {'crates/engine/src/tests.rs'} | {str(fixture/n) for n in ('README.md','assembly.json','cases.json','validate.py')}
+          rows = [line.split('\t') for line in (out/'final-numstat.tsv').read_text().splitlines()]
+          assert {p for a,d,p in rows} == expected and len(rows) == 9, rows
+          assert all(d == '0' and int(a) > 0 for a,d,p in rows), rows
+          for file, tests in contract['already_native'].items():
+              source = pathlib.Path(file).read_text()
+              for name in tests:
+                  assert len(re.findall(r'\bfn\s+' + re.escape(name) + r'\s*\(', source)) == 1, (file,name)
+          new = 'the_open_assembly_sheet_follows_a_deleted_holder'
+          assert new in names
+          source = pathlib.Path('crates/engine/src/cmd/drawing_table_tests.rs').read_text().split('fn '+new+'(',1)[1]
+          assert 'selection.delete' in source and 'drawing.close' not in source and 'drawing.open"' not in source
+          assert 'w23_assert_table_on_paper' in source and 'drawing.scene' in source
+          (out/'native-tests.json').write_text(json.dumps(names,indent=2)+'\n')
+          (out/'scope.json').write_text(json.dumps({'files':rows,'native_definitions':len(names),'visual_recipes':'NOT_RUN','function_tests_executed':0},indent=2)+'\n')
+          PY
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py 2>&1 | tee "$out/fixture-validator.log"
+          cargo +1.99.1 fmt --all -- --check 2>&1 | tee "$out/format.log"
+          git diff --cached --binary > "$out/reviewed-candidate.patch"
+          tree=$(git write-tree)
+          printf '%s\n' "$tree" > "$out/candidate-tree.txt"
+          export GIT_AUTHOR_DATE="$(git show -s --format=%cI "$MAIN")"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          git commit --no-gpg-sign -m 'Reproduce reviewed W23 candidate on current main'
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git rev-parse HEAD^)" = "$MAIN"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' 'PASS: static integration only; no functional or visual tests executed' > "$out/result.txt"
+      - name: Seal final evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t307/results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final integration evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t307-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t307/results
+          if-no-files-found: error
+          retention-days: 14
