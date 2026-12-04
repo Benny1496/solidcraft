@@ -1,0 +1,162 @@
+name: SolidCraft T308 - W23 engine build and reusable archive
+on:
+  push:
+    branches: [tests/solidcraft-t308]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 41943d3526b02304f1955211bc0cbd8a06558d85
+  CANDIDATE_COMMIT: 35420dba5c6c2b92da81321d362a73b46296ff72
+  CANDIDATE_TREE: 0b260a43bff901cfedd754b4c16494d83a4c5905
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  RUSTC_WRAPPER: ''
+  LC_ALL: C
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  build:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t308'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download exact reviewed T307 candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15876464011'
+          run-id: '47401161508'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t308/input
+          digest-mismatch: error
+      - name: Verify and reproduce T307 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t308/results"
+          input="$RUNNER_TEMP/t308/input"
+          src="$RUNNER_TEMP/t308-source"
+          mkdir -p "$out"
+          test "$src" = /home/runner/work/_temp/t308-source
+          (cd "$input" && sha256sum --check SHA256SUMS) | tee "$out/input-check.txt"
+          grep -Fx 'PASS: static integration only; no functional or visual tests executed' "$input/result.txt"
+          printf '%s\n' "$CANDIDATE_COMMIT" "$CANDIDATE_TREE" "$MAIN" | cmp - "$input/candidate.txt"
+          test -s "$input/reviewed-candidate.patch"
+          git init "$src"
+          cd "$src"
+          git config core.autocrlf false
+          git config core.logAllRefUpdates true
+          git config user.name 'T307 validation'
+          git config user.email 'validation@example.invalid'
+          git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git checkout --detach "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          git apply --check --index "$input/reviewed-candidate.patch"
+          git apply --index "$input/reviewed-candidate.patch"
+          git diff --cached --check
+          test "$(git write-tree)" = "$CANDIDATE_TREE"
+          export GIT_AUTHOR_DATE="$(git show -s --format=%cI "$MAIN")"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          git commit --no-gpg-sign -m 'Reproduce reviewed W23 candidate on current main'
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse HEAD^)" = "$MAIN"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          test "$(git diff --name-only "$MAIN" HEAD | wc -l)" -eq 9
+          test "$(git rev-parse HEAD:Cargo.toml)" = d73934428daf9a90a9adaf5fae4df7682d09c685
+          test "$(git rev-parse HEAD:crates/engine/Cargo.toml)" = da777cc3b15260df39dffa878cfa3f53e4285f6e
+          test "$(git rev-parse HEAD:tests/KNOWN_FAILING_TESTS)" = a666af89c6f315e732bd5fcb3509bb15b5c4adc3
+          test "$(git rev-parse HEAD:.config/nextest.toml)" = b726808f534382adad77074ec0e7d6660bf142ce
+          test "$(git rev-parse HEAD:scripts/ci/build-jobs.sh)" = b7e0a9aa34cf6fd5b0e7b01409e6b1773416be0c
+          python3 -I tests/fixtures/w23-assembly-sheet/validate.py | tee "$out/fixture-validator.log"
+          cp "$input/native-tests.json" "$out/native-tests.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t308-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+          rustup toolchain install 1.99.1 --profile minimal
+          bash scripts/ci/build-jobs.sh | tee "$out/build-jobs.txt"
+          { date -u; rustc -vV; cargo --version; nproc; free -h; df -h .; } > "$out/runtime.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Compile engine library and create reusable archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t308-source"
+          out="$RUNNER_TEMP/t308/results"
+          payload="$RUNNER_TEMP/t308-archive"
+          mkdir -p "$payload"
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo nextest --version | tee "$out/nextest.txt"
+          grep -Eq '^cargo-nextest 0\.9\.150( |$)' "$out/nextest.txt"
+          (while :; do { date -u; free -m; df -m .; } | tee -a "$out/resources.log"; sleep 60; done) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
+          date -u +%FT%TZ > "$out/start.txt"
+          set +e
+          cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --locked --cargo-verbose --archive-file "$payload/engine-tests.tar.zst" 2>&1 | tee "$out/build.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$out/archive-exit.txt"
+          printf '%s\n' "${codes[1]}" > "$out/tee-exit.txt"
+          date -u +%FT%TZ > "$out/end.txt"
+          test "${codes[0]}" -eq 0
+          test "${codes[1]}" -eq 0
+          test -s "$payload/engine-tests.tar.zst"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          find target/ci/build -type d -path '*/solidcraft-engine-*/out/package-inputs' | sort > "$out/package-input-paths.txt"
+          test -s "$out/package-input-paths.txt"
+          find target/ci/deps -maxdepth 1 -type f -executable -name 'solidcraft_engine-*' -print0 | sort -z | xargs -0 -r sha256sum > "$out/engine-binaries.sha256"
+          test -s "$out/engine-binaries.sha256"
+          sha256sum --check "$out/engine-binaries.sha256"
+          cp "$out"/{candidate.txt,runtime.txt,native-tests.json,package-input-paths.txt,engine-binaries.sha256} "$payload/"
+          printf '%s\n' 'solidcraft-engine --lib; default features; locked; ci; cargo-nextest 0.9.150; source path t308-source' > "$payload/scope.txt"
+          (cd "$payload" && sha256sum engine-tests.tar.zst candidate.txt runtime.txt native-tests.json package-input-paths.txt engine-binaries.sha256 scope.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
+          cp "$payload/SHA256SUMS" "$out/archive-manifest.txt"
+          stat -c '%s' "$payload/engine-tests.tar.zst" > "$out/archive-size.txt"
+          printf '%s\n' 'PASS: build and archive only; W23 functional and visual tests not executed' > "$out/result.txt"
+      - name: Persist reusable engine archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t308-engine-archive-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t308-archive
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Seal final evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t308/results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t308-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t308/results
+          if-no-files-found: error
+          retention-days: 14
