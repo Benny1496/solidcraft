@@ -1,0 +1,289 @@
+name: SolidCraft T304 - Engine shard 4 of 4 original build paths
+on:
+  push:
+    branches: [tests/solidcraft-t304]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: fcad8075a74c7d4b6bbb1958f2268db26e5fdcf3
+  CANDIDATE_COMMIT: 498818f4c252978ba99bf40f4ab30e3adc6c7743
+  CANDIDATE_TREE: 89518be7644e2b32135f1db40f0cca38db0b69ab
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  RUSTC_WRAPPER: ''
+  LC_ALL: C
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  foundation:
+    name: T304 Engine shard 4 of 4 original build paths
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t304'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reproduce pinned W23 candidate and record setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$GITHUB_WORKSPACE/tests/fixtures/t304"
+          out="$RUNNER_TEMP/t304/setup"
+          mkdir -p "$out"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t304.yml tests/fixtures/t304/candidate.patch tests/fixtures/t304/reproduce_checkout.sh)"
+          printf '%s  %s\n' 540083631a5ef08d5e534528592e8f20f0a2f04871fa99a7b5b6e61e58b687ac "$f/candidate.patch" 8121208ee278670e7d1895d96aa17c169e66aa58630b6ba301ec713b87ed4484 "$f/reproduce_checkout.sh" | sha256sum --check
+          test "$RUNNER_TEMP/t298-source" = /home/runner/work/_temp/t298-source
+          bash "$f/reproduce_checkout.sh" "$RUNNER_TEMP/t298-source" https://github.com/tangency-labs/solidcraft.git "$MAIN" "$f/candidate.patch" "$CANDIDATE_TREE" "$CANDIDATE_COMMIT" | tee "$out/checkout.log"
+          cd "$RUNNER_TEMP/t298-source"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          git diff --check "$MAIN" HEAD
+          test "$(git diff --name-only "$MAIN" HEAD | wc -l)" -eq 9
+          test "$(git rev-parse HEAD:tests/KNOWN_FAILING_TESTS)" = e6952472adfab98c807e3288ab30cf342e653a85
+          test "$(git rev-parse HEAD:.config/nextest.toml)" = b726808f534382adad77074ec0e7d6660bf142ce
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils
+          dpkg-query -W mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils > "$out/gpu-packages.txt"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t304-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' glxinfo -B 2>&1 | tee "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' vulkaninfo --summary 2>&1 | tee "$out/vulkaninfo.txt"
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo metadata --locked --no-deps --format-version 1 > "$out/workspace.json"
+          test "$(git rev-parse HEAD:Cargo.toml)" = d31686c580d72f4108c427f29d763d57d1d892ae
+          test "$(git rev-parse HEAD:crates/engine/Cargo.toml)" = bb3c6d41eeb83cdf95ae7dc11f47ebaa4bdf1213
+          python3 -c 'import json,sys,pathlib; d=json.load(open(sys.argv[1])); root=pathlib.Path(d["workspace_root"]).resolve(); members=set(d["workspace_members"]); found=[p for p in d["packages"] if p["id"] in members and p["name"]=="solidcraft-engine"]; assert len(found)==1 and pathlib.Path(found[0]["manifest_path"]).resolve()==root/"crates/engine/Cargo.toml" and root==pathlib.Path.cwd().resolve(); print(found[0]["name"], found[0]["manifest_path"])' "$out/workspace.json" | tee "$out/workspace-check.txt"
+          { date -u; rustc -vV; cargo --version; nproc; free -h; df -h .; } > "$out/runtime.txt"
+          printf '%s\n' 'Engine library archive from T298; native filter; count partition 4/4; repeat Drawing identities if selected; 30-minute target, 75-minute safety limit; no engine rebuild.' > "$out/scope.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Confirm Nextest
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t304/setup"
+          cd "$RUNNER_TEMP/t298-source"
+          cargo nextest --version | tee "$out/nextest.txt"
+          grep -Eq '^cargo-nextest 0\.9\.150( |$)' "$out/nextest.txt"
+      - name: Download exact T298 Engine test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15849047890'
+          run-id: '47345478908'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t304/input
+          digest-mismatch: error
+      - name: Verify archive and enumerate full Engine library inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t298-source"
+          out="$RUNNER_TEMP/t304/inventory"
+          input="$RUNNER_TEMP/t304/input"
+          mkdir -p "$out"
+          test "$(stat -c '%s' "$input/engine-tests.tar.zst")" = 271942956
+          printf '%s  %s\n' 5b615f3444c0d76a9e1ef531b158eacc2fc69d767b7fa5bfafa504191a65b98a "$input/engine-tests.tar.zst" | sha256sum --check
+          (cd "$input" && sha256sum --check SHA256SUMS)
+          cmp "$input/candidate.txt" "$RUNNER_TEMP/t304/setup/candidate.txt"
+          grep -Fx 'solidcraft-engine --lib; default features; locked; ci; cargo-nextest 0.9.150' "$input/scope.txt"
+          export CARGO_TARGET_DIR="$PWD/target"
+          filter='(not (package(solidcraft-kernel) & binary(boolean_props))) & not (package(=solidcraft-gpu) & test(/^path::/))'
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo nextest list --archive-file "$input/engine-tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite --profile ci --ignore-default-filter -E "$filter" --message-format json > "$out/list.raw"
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, sys
+          out=pathlib.Path(sys.argv[1])
+          import re
+          raw=(out/'list.raw').read_text()
+          if raw.lstrip().startswith('{'):
+              payload=raw.lstrip()
+          else:
+              lines=raw.split('\n',2)
+              assert len(lines)==3, 'missing archive extraction preamble or JSON'
+              assert re.fullmatch(r'\s*Extracting .+ to .+',lines[0]), repr(lines[0])
+              assert re.fullmatch(r'\s*Extracted \d+ files? to .+ in [\d.]+s',lines[1]), repr(lines[1])
+              payload=lines[2]
+          data=json.loads(payload)
+          (out/'list.json').write_text(payload)
+          ids=[]
+          for key,suite in data['rust-suites'].items():
+              assert key==suite['binary-id']=='solidcraft-engine', (key,suite['binary-id'])
+              for name,case in suite.get('testcases',{}).items():
+                  if not case['ignored'] and case['filter-match']['status']=='matches':
+                      ids.append([key,name])
+          assert data['test-count']==10313 and len(ids)==10293 and len(ids)==len(set(map(tuple,ids))), len(ids)
+          (out/'expected.json').write_text(json.dumps(sorted(ids),separators=(',',':'))+'\n')
+          print('Full selected Engine library inventory:',len(ids))
+          PY
+          printf '%s  %s\n' 1f4f1ab1d7036e13ab2294f85af2e763f618a5209936c7986db372e61baefc4f "$out/expected.json" | sha256sum --check
+          printf '%s\n' "$filter" > "$out/filter.txt"
+          cp "$input/candidate.txt" "$out/candidate.txt"
+          printf '%s\n' 5b615f3444c0d76a9e1ef531b158eacc2fc69d767b7fa5bfafa504191a65b98a > "$out/archive-sha.txt"
+      - name: Restore and verify original Engine package inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t298-source"
+          out="$RUNNER_TEMP/t304/setup"
+          test "$(git rev-parse HEAD:crates/engine/package_inputs.rs)" = c3a1e01b9c33376c361a5975970576ee4ce4bf79
+          test "$(git rev-parse HEAD:crates/engine/package-inputs.txt)" = 4ac152871b8d7a62637580a2b63b741eb3ebf651
+          python3 -I - "$out" <<'PY'
+          import hashlib, json, pathlib, shutil, subprocess, sys
+          root=pathlib.Path.cwd().resolve()
+          assert str(root)=='/home/runner/work/_temp/t298-source'
+          out=pathlib.Path(sys.argv[1])
+          meta=json.loads((root/'target/nextest/binaries-metadata.json').read_text())
+          binary=meta['rust-binaries']['solidcraft-engine']
+          build=meta['rust-build-meta']
+          assert set(meta['rust-binaries'])=={'solidcraft-engine'}
+          assert build['target-directory']==str(root/'target')
+          assert binary['kind']=='lib'
+          assert binary['binary-path']==str(root/'target/ci/deps/solidcraft_engine-3262b5d9dea1f450')
+          assert build['build-script-out-dirs'][binary['package-id']]=='ci/build/solidcraft-engine-5940a7355e1f87e8/out'
+          dest=root/'target/ci/build/solidcraft-engine-5940a7355e1f87e8/out/package-inputs'
+          def tracked(rel):
+              f=root/rel
+              assert f.is_file() and not f.is_symlink() and f.resolve()==f, str(f)
+              expected=subprocess.check_output(['git','rev-parse','HEAD:'+rel],text=True).strip()
+              actual=subprocess.check_output(['git','hash-object',str(f)],text=True).strip()
+              assert expected==actual, rel
+              return f
+          fixtures=['crates/engine/src/tests/fixtures/'+n for n in ('cradle-trough-fill-union.sc','revolve-360-cut.sc','battery-tpu-case.sc')]
+          fixtures+=['tests/step-conformance/cylinder_twice.step']
+          fixtures+=['crates/engine/src/cmd/'+n for n in ('component_link.rs','component_extract.rs','component_link_tree.rs')]
+          for rel in fixtures:
+              tracked(rel)
+          inputs=(root/'crates/engine/package-inputs.txt').read_text().splitlines()
+          assert inputs and len(inputs)==len(set(inputs))
+          report=[]
+          for rel in inputs:
+              path=pathlib.PurePosixPath(rel)
+              assert not path.is_absolute() and '..' not in path.parts and str(path)==rel
+              src=tracked(rel)
+              dst=dest/rel
+              assert dst.resolve()==dst, str(dst)
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              existed=dst.exists()
+              if existed:
+                  assert dst.is_file() and not dst.is_symlink() and dst.read_bytes()==src.read_bytes(), rel
+              else:
+                  shutil.copyfile(src,dst)
+              assert dst.read_bytes()==src.read_bytes(), rel
+              report.append({'path':rel,'sha256':hashlib.sha256(src.read_bytes()).hexdigest(),'bytes':src.stat().st_size,'restored':not existed})
+          assert (dest/'assets/fonts/biz-udp-gothic/BIZUDPGothic-Regular.ttf').is_file()
+          (out/'package-inputs.json').write_text(json.dumps(report,indent=2)+'\n')
+          (out/'original-paths.json').write_text(json.dumps({'root':str(root),'out_dir':str(dest),'binary':binary,'fixtures':fixtures},indent=2)+'\n')
+          print('Verified source fixtures:',len(fixtures),'Engine package inputs:',len(report),'restored:',sum(x['restored'] for x in report))
+          PY
+          printf '%s  %s\n' bf48e957d3d1704aae2517c883e24edff372fd0d63a447d7cb98d57980362021 target/ci/deps/solidcraft_engine-3262b5d9dea1f450 > "$out/engine-binary.sha256"
+          sha256sum --check "$out/engine-binary.sha256"
+      - name: Run Engine shard 4 of 4 without rebuilding
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t298-source"
+          out="$RUNNER_TEMP/t304/tests"
+          input="$RUNNER_TEMP/t304/input"
+          mkdir -p "$out"
+          export CARGO_TARGET_DIR="$PWD/target"
+          rm -f target/nextest/ci/junit.xml
+          sha256sum --check "$RUNNER_TEMP/t304/setup/engine-binary.sha256"
+          filter=$(cat "$RUNNER_TEMP/t304/inventory/filter.txt")
+          (while :; do { date -u +%FT%TZ; free -m; df -m .; } | tee -a "$out/resources.log"; sleep 60; done) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
+          date -u +%FT%TZ > "$out/start.txt"
+          set +e
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo nextest run --binaries-metadata target/nextest/binaries-metadata.json --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap . --target-dir-remap "$PWD/target" --profile ci --ignore-default-filter -E "$filter" --partition count:4/4 --no-tests=fail --no-fail-fast --retries 0 --test-threads 2 2>&1 | tee "$out/nextest.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$out/nextest-exit.txt"
+          printf '%s\n' "${codes[1]}" > "$out/tee-exit.txt"
+          date -u +%FT%TZ > "$out/end.txt"
+          test "${codes[1]}" -eq 0
+          test "${codes[0]}" -eq 0 || test "${codes[0]}" -eq 100
+          sha256sum --check "$RUNNER_TEMP/t304/setup/engine-binary.sha256"
+          test -s target/nextest/ci/junit.xml
+          cp target/nextest/ci/junit.xml "$out/junit.xml"
+          cp "$RUNNER_TEMP/t304/inventory/archive-sha.txt" "$out/archive-sha.txt"
+          printf '%s\n' count:4/4 > "$out/partition.txt"
+          python3 -I - "$RUNNER_TEMP/t304/inventory/expected.json" "$out" <<'PY'
+          import json, pathlib, sys, xml.etree.ElementTree as ET
+          expected=set(map(tuple,json.loads(pathlib.Path(sys.argv[1]).read_text())))
+          out=pathlib.Path(sys.argv[2])
+          root=ET.parse(out/'junit.xml').getroot()
+          outcomes={}
+          for suite in root.iter('testsuite'):
+              for case in suite.findall('testcase'):
+                  if case.find('skipped') is not None:
+                      continue
+                  key=(suite.attrib['name'],case.attrib['name'])
+                  assert key not in outcomes, key
+                  outcomes[key]='fail' if case.find('failure') is not None or case.find('error') is not None else 'pass'
+          failures=sum(v=='fail' for v in outcomes.values())
+          assert len(outcomes)==2573 and set(outcomes)<=expected
+          import hashlib
+          identities=(json.dumps([list(k) for k in sorted(outcomes)],separators=(',',':'))+'\n').encode()
+          assert hashlib.sha256(identities).hexdigest()=='475f6fb976950e4ee75fb28e3ff292356500a444351888e2eeea62e35a9e804e', 'partition identity drift'
+          assert (int((out/'nextest-exit.txt').read_text())==100)==bool(failures)
+          report={'partition':'count:4/4','inventory':len(expected),'executed':len(outcomes),'failed':failures,'outcomes':[[*k,v] for k,v in sorted(outcomes.items())]}
+          (out/'coverage.json').write_text(json.dumps(report,separators=(',',':'))+'\n')
+          print('Executed:',len(outcomes),'Failures:',failures,'Full inventory:',len(expected))
+          PY
+      - name: Official known-failing grading
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t298-source"
+          out="$RUNNER_TEMP/t304/tests"
+          grade="$RUNNER_TEMP/t304/grade"
+          mkdir -p "$grade"
+          export CARGO_TARGET_DIR="$PWD/target"
+          set +e
+          cargo xtask known-failing --junit "$out/junit.xml" --nextest-exit "$(cat "$out/nextest-exit.txt")" 2>&1 | tee "$grade/known-failing.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf '%s\n' "${codes[0]}" > "$grade/exit.txt"
+          test "${codes[1]}" -eq 0
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          git status --porcelain --untracked-files=no > "$grade/worktree.txt"
+          test ! -s "$grade/worktree.txt"
+          test "${codes[0]}" -eq 0
+          printf '%s\n' 'PASS: Engine library shard 4/4 only; exact aggregate inventory coverage requires all four shards.' > "$grade/result.txt"
+      - name: Seal final evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/t304"
+          mkdir -p "$root"/{setup,inventory,tests,grade}
+          { date -u; free -h; df -h .; } > "$root/resources-final.txt"
+          # The verified 272 MB source archive remains in T298. Do not upload it again.
+          (cd "$root" && find setup inventory tests grade resources-final.txt -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+          (cd "$root" && sha256sum --check SHA256SUMS)
+      - name: Upload final test evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t304-final-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/t304/setup
+            ${{ runner.temp }}/t304/inventory
+            ${{ runner.temp }}/t304/tests
+            ${{ runner.temp }}/t304/grade
+            ${{ runner.temp }}/t304/resources-final.txt
+            ${{ runner.temp }}/t304/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
