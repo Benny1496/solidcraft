@@ -1,0 +1,188 @@
+name: SolidCraft T313 - W23 format and repository checks on pinned Main
+on:
+  push:
+    branches: [tests/solidcraft-t313]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 41943d3526b02304f1955211bc0cbd8a06558d85
+  CANDIDATE_COMMIT: 35420dba5c6c2b92da81321d362a73b46296ff72
+  CANDIDATE_TREE: 0b260a43bff901cfedd754b4c16494d83a4c5905
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  LC_ALL: C
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  final:
+    name: T313 W23 format and repository checks
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t313'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download exact T307 candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15876464011'
+          run-id: '47401161508'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t313/source-input
+          digest-mismatch: error
+      - name: Run the pinned upstream format and repository commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t313/results-final"
+          input="$RUNNER_TEMP/t313/source-input"
+          src="$RUNNER_TEMP/t313-source"
+          mkdir -p "$out"
+          test "$(git ls-tree -r --name-only HEAD)" = '.github/workflows/solidcraft-t313.yml'
+          (cd "$input" && sha256sum --strict --check SHA256SUMS)
+          grep -Fx 'PASS: static integration only; no functional or visual tests executed' "$input/result.txt"
+          printf '%s\n' "$CANDIDATE_COMMIT" "$CANDIDATE_TREE" "$MAIN" | cmp - "$input/candidate.txt"
+          test -s "$input/reviewed-candidate.patch"
+          test ! -e "$src"
+          git init "$src"
+          cd "$src"
+          git config core.autocrlf false
+          git config core.logAllRefUpdates true
+          git config user.name 'T307 validation'
+          git config user.email 'validation@example.invalid'
+          git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/tangency-labs/solidcraft.git "$MAIN"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN"
+          git checkout --detach "$MAIN"
+          git update-ref refs/remotes/origin/main "$MAIN"
+          git apply --check --index "$input/reviewed-candidate.patch"
+          git apply --index "$input/reviewed-candidate.patch"
+          git diff --cached --check
+          test "$(git write-tree)" = "$CANDIDATE_TREE"
+          export GIT_AUTHOR_DATE="$(git show -s --format=%cI "$MAIN")"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          git commit --no-gpg-sign -m 'Reproduce reviewed W23 candidate on current main'
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse HEAD^)" = "$MAIN"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+          test "$(git diff --name-only "$MAIN" HEAD | wc -l)" -eq 9
+          test "$(git rev-parse HEAD:Cargo.toml)" = d73934428daf9a90a9adaf5fae4df7682d09c685
+          test "$(git rev-parse HEAD:crates/engine/Cargo.toml)" = da777cc3b15260df39dffa878cfa3f53e4285f6e
+          test "$(git rev-parse HEAD:tests/KNOWN_FAILING_TESTS)" = a666af89c6f315e732bd5fcb3509bb15b5c4adc3
+          test "$(git rev-parse HEAD:.config/nextest.toml)" = b726808f534382adad77074ec0e7d6660bf142ce
+          test "$(git rev-parse HEAD:scripts/ci/build-jobs.sh)" = b7e0a9aa34cf6fd5b0e7b01409e6b1773416be0c
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+          git diff --name-only "$MAIN" HEAD > "$out/changed-files.txt"
+          git diff --name-only -z "$MAIN" HEAD > "$out/changed-files.z"
+          python3 -I scripts/ci/affected.py --paths "$out/changed-files.z" > "$out/affected-packages.txt"
+          { date -u; rustc -vV; cargo -V; node --version; python3 --version; free -h; df -h .; } > "$out/runtime.txt"
+          printf 'step\texit\tname\n' > "$out/check-status.tsv"
+          failed=0
+          run_check() {
+            local number="$1" label="$2"
+            local -a codes
+            set +e
+            bash -e -o pipefail -s 2>&1 | tee "$out/check-$number.log"
+            codes=("${PIPESTATUS[@]}")
+            set -e
+            printf '%s\t%s\t%s\n' "$number" "${codes[0]}" "$label" >> "$out/check-status.tsv"
+            if (( codes[0] != 0 || codes[1] != 0 )); then failed=1; fi
+          }
+          run_check 01 'Format' <<'SC_CHECK_1'
+          cargo fmt --all -- --check
+          SC_CHECK_1
+          run_check 02 'Asset attribution' <<'SC_CHECK_2'
+          cargo xtask assets
+          SC_CHECK_2
+          run_check 03 'UI icon standards and review tool' <<'SC_CHECK_3'
+          cargo xtask icons
+          SC_CHECK_3
+          run_check 04 'Licences' <<'SC_CHECK_4'
+          cargo xtask licences --check
+          SC_CHECK_4
+          run_check 05 'Package includes' <<'SC_CHECK_5'
+          cargo xtask package-includes
+          cargo test -p xtask package_includes --locked
+          SC_CHECK_5
+          run_check 06 'Dependency layers' <<'SC_CHECK_6'
+          cargo xtask layers
+          SC_CHECK_6
+          run_check 07 'Universal UI containers' <<'SC_CHECK_7'
+          cargo xtask ui-containers
+          cargo test -p xtask ui_containers --locked
+          SC_CHECK_7
+          run_check 08 'Sorted lists' <<'SC_CHECK_8'
+          cargo xtask lists
+          SC_CHECK_8
+          run_check 09 'Translations in the complete catalogs' <<'SC_CHECK_9'
+          cargo xtask i18n --check --no-registry
+          SC_CHECK_9
+          run_check 10 'Model decisions use exact geometry, not meshes' <<'SC_CHECK_10'
+          cargo xtask mesh-decisions
+          cargo test -p xtask mesh_decisions --locked
+          SC_CHECK_10
+          run_check 11 'Apps compute no geometry' <<'SC_CHECK_11'
+          cargo xtask app-geometry
+          cargo test -p xtask app_geometry --locked
+          SC_CHECK_11
+          run_check 12 'UI text is read by checked ids' <<'SC_CHECK_12'
+          cargo xtask ui-text-ids
+          cargo test -p xtask ui_text_ids --locked
+          SC_CHECK_12
+          run_check 13 'Agent router and skills cite real files' <<'SC_CHECK_13'
+          cargo xtask skills
+          cargo test -p xtask skills --locked
+          SC_CHECK_13
+          run_check 14 'Design format pending changes' <<'SC_CHECK_14'
+          bash scripts/test-format-pending.sh
+          SC_CHECK_14
+          run_check 15 'Web app offline use and updates (headless Chrome)' <<'SC_CHECK_15'
+          cargo xtask web-offline-test || echo "::warning title=Web app offline test failed (non-blocking, #14591)::cargo xtask web-offline-test failed; see this step's log. Tracked in #14591."
+          SC_CHECK_15
+          run_check 16 'Affected-package selection self-test' <<'SC_CHECK_16'
+          python3 -I scripts/ci/test_affected.py
+          SC_CHECK_16
+          run_check 17 'Merge-of-main detection self-test' <<'SC_CHECK_17'
+          python3 -I scripts/ci/test_main_merge.py
+          SC_CHECK_17
+          run_check 18 'Drawing acceptance fixture contracts' <<'SC_CHECK_18'
+          if test -f tests/fixtures/w23a-drawing-updates/validate.py; then
+            python3 -I tests/fixtures/w23a-drawing-updates/validate.py
+          fi
+          if test -f tests/fixtures/w23-assembly-sheet/validate.py; then
+            python3 -I tests/fixtures/w23-assembly-sheet/validate.py
+          fi
+          SC_CHECK_18
+          run_check 19 'Claim, triage and PR-check bot tests' <<'SC_CHECK_19'
+          node --test scripts/claim/*.test.js scripts/triage/*.test.js scripts/pr-checks/*.test.js
+          SC_CHECK_19
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test "$failed" -eq 0
+          printf '%s\n' 'PASS: 19 pinned repository checks; web offline warning remains non-blocking as in upstream; no visual acceptance claimed' > "$out/result.txt"
+      - name: Seal final evidence for final
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t313/results-final"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence for final
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t313-results-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t313/results-final
+          if-no-files-found: error
+          retention-days: 14
