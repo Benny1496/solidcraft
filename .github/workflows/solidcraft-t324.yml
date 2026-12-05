@@ -1,0 +1,51 @@
+name: SolidCraft T324 - Dimension repair slot and geometry checks
+on:
+  push:
+    branches: [tests/solidcraft-t324]
+permissions:
+  contents: read
+env:
+  PR_HEAD: ef1296bcb384de826e6ff02ba1cc2914d578face
+  BUNDLE_BLOB: 97a75aa8d6a204027373bd1dd747df26752fc25e
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  repair-logic:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t324'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate isolated fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n tests/fixtures/t324/check.sh
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t324.yml tests/fixtures/t324/bundle.json tests/fixtures/t324/check.sh)"
+          mkdir -p "$RUNNER_TEMP/t324-results"
+          { date -u; free -h; df -h .; } > "$RUNNER_TEMP/t324-results/environment.txt"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+          rustc --version | tee -a "$RUNNER_TEMP/t324-results/environment.txt"
+      - name: Reproduce reviewed code and test repair logic
+        shell: bash
+        run: bash tests/fixtures/t324/check.sh
+      - name: Seal evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t324-results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t324-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t324-results
+          if-no-files-found: error
+          retention-days: 14
