@@ -83,7 +83,13 @@ if [[ "$phase" == preflight ]]; then
     grep -Fx 'T309_GATE: engine test rustc intentionally not started' "$out/build.log"
     grep -F 'exit status: 86' "$out/build.log"
     grep -F 'error: could not compile ' "$out/build.log" | grep -F 'solidcraft-engine' | grep -F '(lib test)'
-    if grep -E '^error(\[[^]]+\])?:' "$out/build.log" | grep -vE '^error: could not compile .solidcraft-engine. \(lib test\)|^error: (failed to (build|compile) tests|command .* failed|build failed)'; then
+    # Accept only the two exact diagnostics emitted by the deliberate pre-engine gate.
+    cat > "$out/expected-errors.txt" <<'T310_EXPECTED_ERRORS'
+error: could not compile `solidcraft-engine` (lib test)
+error: command `/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin/cargo '--color=never' test --no-run '--message-format=json-render-diagnostics' '--package=solidcraft-engine' --lib '--profile=ci' --locked --verbose` exited with code 101
+T310_EXPECTED_ERRORS
+    grep '^error' "$out/build.log" > "$out/observed-errors.txt"
+    if ! cmp "$out/expected-errors.txt" "$out/observed-errors.txt"; then
         printf '%s\n' 'Unexpected compiler error; checkpoint refused' >&2
         exit 1
     fi
