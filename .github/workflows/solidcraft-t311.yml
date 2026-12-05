@@ -1,0 +1,134 @@
+name: SolidCraft T311 - W23 single engine build with runner resource protection
+on:
+  push:
+    branches: [tests/solidcraft-t311]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 41943d3526b02304f1955211bc0cbd8a06558d85
+  CANDIDATE_COMMIT: 35420dba5c6c2b92da81321d362a73b46296ff72
+  CANDIDATE_TREE: 0b260a43bff901cfedd754b4c16494d83a4c5905
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  LC_ALL: C
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  final:
+    name: T311 Engine test binary and reusable archive
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t311'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate workflow fixtures and setup runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$GITHUB_WORKSPACE/tests/fixtures/t309"
+          bash -n "$f/build.sh"
+          bash -n "$f/rustc-gate.sh"
+          probe=$(mktemp -d)
+          export T309_GATE_MARKER="$probe/expected"
+          export T310_UNEXPECTED_MARKER="$probe/unexpected"
+          rc=0
+          T309_GATE=1 T310_FINAL_ONLY=0 bash "$f/rustc-gate.sh" /bin/true --crate-name solidcraft_engine --test --emit=link || rc=$?
+          test "$rc" -eq 86
+          test -s "$T309_GATE_MARKER"
+          rc=0
+          T309_GATE=0 T310_FINAL_ONLY=1 bash "$f/rustc-gate.sh" /bin/true --crate-name other --emit=link || rc=$?
+          test "$rc" -eq 87
+          grep -Fx other "$T310_UNEXPECTED_MARKER"
+          T309_GATE=0 T310_FINAL_ONLY=1 bash "$f/rustc-gate.sh" /bin/true --crate-name solidcraft_engine --test --emit=link
+          T309_GATE=0 T310_FINAL_ONLY=1 bash "$f/rustc-gate.sh" /bin/true --crate-name ___ --print=file-names
+          T309_GATE=0 T310_FINAL_ONLY=0 bash "$f/rustc-gate.sh" /bin/true --crate-name other --emit=link
+          rm -rf "$probe"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "$f/driver.py"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t311.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh)"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t309-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          out="$RUNNER_TEMP/t311/results-final"
+          mkdir -p "$out"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Reserve runner memory with swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t311/results-final"
+          mkdir -p "$out"
+          { date -u; free -m; swapon --show; df -h "$RUNNER_TEMP"; } | tee "$out/memory-before.txt"
+          # This is an isolated ephemeral GitHub-hosted runner, not the NUC.
+          swap_kib=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)
+          if (( swap_kib < 8388608 )); then
+            test "$(df -PB1 "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 21474836480
+            file="$RUNNER_TEMP/t311-runner.swap"
+            test ! -e "$file"
+            sudo install -m 600 /dev/null "$file"
+            sudo dd if=/dev/zero of="$file" bs=1M count=8192 status=none
+            sudo mkswap "$file"
+            sudo swapon "$file"
+          fi
+          swap_kib=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)
+          test "$swap_kib" -ge 8380000
+          { date -u; free -m; swapon --show; cat /proc/pressure/{cpu,memory,io}; } | tee "$out/memory-after.txt"
+          for file in /sys/fs/cgroup/memory.{max,swap.max,events}; do
+            if [[ -r "$file" ]]; then printf '%s: ' "$file"; cat "$file"; fi
+          done | tee "$out/cgroup.txt"
+      - name: Download verified previous build checkpoint
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15921773692'
+          run-id: '47494018126'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t311/checkpoint-input
+          digest-mismatch: error
+      - name: Compile final stage and seal payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/t309/build.sh final
+      - name: Persist reusable engine archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t311-engine-archive-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t311-archive
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Seal final evidence for final
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t311/results-final"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload final evidence for final
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t311-results-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t311/results-final
+          if-no-files-found: error
+          retention-days: 14
