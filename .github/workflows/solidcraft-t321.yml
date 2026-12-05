@@ -1,7 +1,7 @@
-name: SolidCraft T318 - W23 fresh Main ten targeted function tests
+name: SolidCraft T321 - W23 final test layout and ten targeted function tests
 on:
   push:
-    branches: [tests/solidcraft-t318]
+    branches: [tests/solidcraft-t321]
 permissions:
   contents: read
   actions: read
@@ -22,8 +22,8 @@ env:
   GALLIUM_DRIVER: llvmpipe
 jobs:
   warm:
-    name: T318 Build and run ten W23 function tests
-    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t318'
+    name: T321 Validate corrected W23 test fixture and ten function tests
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t321'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -37,15 +37,16 @@ jobs:
           f="$GITHUB_WORKSPACE/tests/fixtures/t309"
           bash -n "$f/build.sh"
           bash -n "$f/rustc-gate.sh"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' tests/fixtures/t321/layout.py
           python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "$f/driver.py"
-          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t318.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh tests/fixtures/t309/w23.sh)"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t321.yml tests/fixtures/t309/build.sh tests/fixtures/t309/driver.py tests/fixtures/t309/rustc-gate.sh tests/fixtures/t309/w23.sh tests/fixtures/t321/layout.py)"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils zstd
-          rustup toolchain install 1.99.1 --profile minimal
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/t309-xdg"
           install -d -m 700 "$XDG_RUNTIME_DIR"
           printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
-          out="$RUNNER_TEMP/t318/results-final"
+          out="$RUNNER_TEMP/t321/results-final"
           mkdir -p "$out"
           xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
           grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
@@ -70,17 +71,17 @@ jobs:
           run-id: '47527660923'
           github-token: ${{ github.token }}
           repository: Benny1496/solidcraft
-          path: ${{ runner.temp }}/t318/checkpoint-input
+          path: ${{ runner.temp }}/t321/checkpoint-input
           digest-mismatch: error
       - name: Reserve runner memory with swap
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t318/results-final"
+          out="$RUNNER_TEMP/t321/results-final"
           mkdir -p "$out"
           swap_kib=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)
           if (( swap_kib < 8388608 )); then
-            file="$RUNNER_TEMP/t318-runner.swap"
+            file="$RUNNER_TEMP/t321-runner.swap"
             test "$(df -PB1 "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 21474836480
             sudo fallocate -l 8G "$file"
             sudo chmod 600 "$file"
@@ -97,8 +98,8 @@ jobs:
       - name: Persist the reusable engine test archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: t318-engine-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/t318-archive
+          name: t321-engine-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t321-archive
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -112,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t318/results-final"
+          out="$RUNNER_TEMP/t321/results-final"
           mkdir -p "$out"
           { date -u; free -h; df -h .; } > "$out/resources-final.txt"
           (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --check SHA256SUMS)
@@ -120,7 +121,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: t318-results-final-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/t318/results-final
+          name: t321-results-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t321/results-final
           if-no-files-found: error
           retention-days: 14

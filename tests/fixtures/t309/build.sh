@@ -2,7 +2,7 @@
 set -euo pipefail
 phase="${1:?}"
 test "$phase" = final
-root="$RUNNER_TEMP/t318"
+root="$RUNNER_TEMP/t321"
 out="$root/results-$phase"
 src="$RUNNER_TEMP/t309-source"
 export CARGO_HOME="$RUNNER_TEMP/t309-cargo"
@@ -36,6 +36,28 @@ test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
 test "$(git rev-parse HEAD^)" = "$MAIN"
 test -z "$(git status --porcelain --untracked-files=no)"
 git diff --check "$MAIN" HEAD
+git show -s --format='%H%n%T%n%P' HEAD > "$out/original-candidate.txt"
+old="$CANDIDATE_COMMIT"
+python3 -I "$GITHUB_WORKSPACE/tests/fixtures/t321/layout.py" "$src"
+cargo fmt --all
+expected_changes=$(printf '%s\n' crates/engine/src/cmd/drawing_table_tests.rs tests/fixtures/w23-assembly-sheet/README.md tests/fixtures/w23-assembly-sheet/cases.json)
+test "$(git diff --name-only)" = "$expected_changes"
+git diff --check
+git diff --binary --full-index > "$out/layout-only.patch"
+cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+python3 -I tests/fixtures/w23-assembly-sheet/validate.py | tee "$out/fixtures.log"
+git add -- crates/engine/src/cmd/drawing_table_tests.rs tests/fixtures/w23-assembly-sheet/README.md tests/fixtures/w23-assembly-sheet/cases.json
+git -c user.name='SolidCraft test runner' -c user.email='solidcraft-test@localhost' commit --amend --no-edit
+export CANDIDATE_COMMIT=$(git rev-parse HEAD)
+export CANDIDATE_TREE=$(git rev-parse HEAD^{tree})
+test "$(git rev-parse HEAD^)" = "$MAIN"
+test "$(git diff --name-only "$old" HEAD)" = "$expected_changes"
+test -z "$(git status --porcelain --untracked-files=no)"
+git diff --check "$MAIN" HEAD
+git diff --name-only "$MAIN" HEAD > "$out/changed-files.txt"
+test "$(wc -l < "$out/changed-files.txt")" -eq 9
+git diff --binary --full-index "$MAIN" HEAD > "$out/reviewed-candidate.patch"
+printf 'CANDIDATE_COMMIT=%s\nCANDIDATE_TREE=%s\n' "$CANDIDATE_COMMIT" "$CANDIDATE_TREE" >> "$GITHUB_ENV"
 git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
 cp "$root/native-tests.json" "$out/"
 { rustc -vV; cargo -V; uname -m; getconf GNU_LIBC_VERSION; printf '%s\n' "${ImageOS:-unknown}/${ImageVersion:-unknown}" "$CARGO_HOME" "$CARGO_TARGET_DIR" "$RUSTC_WRAPPER"; } > "$out/runtime-identity.txt"
@@ -62,7 +84,7 @@ monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
 driver="$GITHUB_WORKSPACE/tests/fixtures/t309/driver.py"
 date -u +%FT%TZ > "$out/start.txt"
-payload="$RUNNER_TEMP/t318-archive"
+payload="$RUNNER_TEMP/t321-archive"
 mkdir -p "$payload"
 export T310_FINAL_ONLY=1
 cmd=(cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --locked --cargo-verbose --archive-file "$payload/engine-tests.tar.zst")
