@@ -117,7 +117,11 @@ def build(s):
     assert '"part_number"' in json.dumps(part["content"])
     columns.insert(next(i for i, c in enumerate(columns) if c["name"] == "name"), part)
     edited = s.cmd("drawing.table.edit", {"table": list_id, "set": {"columns": columns}})
-    assert edited["record"]["table"]["columns"] == columns
+    # Column.printed defaults to true and is omitted from the saved record when true.
+    def canonical_columns(values):
+        return [dict(c, printed=c.get("printed", True)) for c in values]
+    actual = edited["record"]["table"]["columns"]
+    assert canonical_columns(actual) == canonical_columns(columns), (actual, columns)
     return named, drawing, sheet, top, list_id
 
 def group(scene, identifier):
