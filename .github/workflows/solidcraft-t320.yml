@@ -1,0 +1,96 @@
+name: SolidCraft T320 - W23 corrected A2 layout and export evidence
+on:
+  push:
+    branches: [tests/solidcraft-t320]
+permissions:
+  contents: read
+  actions: read
+env:
+  MAIN: 9d9783d4ed0a18c3311201a618b34905e79a8a38
+  CANDIDATE_COMMIT: d9811784899041b8ce37e4d2667591b03d18b157
+  CANDIDATE_TREE: 9af52e38dbeb861f90e95e34319a23239b050dbf
+  LC_ALL: C
+  RUST_MIN_STACK: '8388608'
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  visual:
+    name: T320 Corrected A2 headless exports
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t320'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate fixture and T319 artifact provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t320/results"
+          mkdir -p "$out"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t320.yml tests/fixtures/t320/visual.py)"
+          python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' tests/fixtures/t320/visual.py
+          gh api repos/Benny1496/solidcraft/actions/artifacts/15939570489 > "$out/artifact-metadata.json"
+          jq -e '.digest == "sha256:dc6af6f139331586efe4d93d3e674d0bb968566a01d3d1661f04f6340965eff6" and .workflow_run.id == 47533323335 and .expired == false' "$out/artifact-metadata.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils fonts-dejavu-core
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t320-xdg"
+          install -d -m 700 "$XDG_RUNTIME_DIR"
+          printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          { date -u; uname -a; free -h; df -h .; } > "$out/runtime.txt"
+      - name: Download exact T319 CLI and fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15939570489'
+          run-id: '47533323335'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t320/input
+          digest-mismatch: error
+      - name: Verify binary, fixtures and render corrected test layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/t320"
+          input="$root/input"
+          out="$root/results"
+          (cd "$input" && sha256sum --strict --check SHA256SUMS) | tee "$out/input-check.txt"
+          (cd "$input" && printf '%s  %s\n' 74b31fb341fcefde9413254c23f74cb0198811e1a553462635af8bb1a400d69e solidcraft-cli c5d078e7e6d7c2236dec535c589f03ec42b801315e46934e6cd1e4b5c63fc5bf assembly.json 4f5f4d9c94df73f3871a2882ac05dfb1390fbb36037abc5e5012bbeb37ed9809 cases.json | sha256sum --strict --check) | tee -a "$out/input-check.txt"
+          printf '%s\n' "$CANDIDATE_COMMIT" "$CANDIDATE_TREE" "$MAIN" | cmp - "$input/candidate.txt"
+          cp "$input"/{candidate.txt,SHA256SUMS} "$out/"
+          mv "$out/SHA256SUMS" "$out/input-manifest.txt"
+          chmod +x "$input/solidcraft-cli"
+          ldd "$input/solidcraft-cli" > "$out/ldd.txt"
+          if grep -F 'not found' "$out/ldd.txt"; then exit 1; fi
+          "$input/solidcraft-cli" --help > "$out/cli-help.txt" 2>&1
+          (while :; do { date -u; free -m; df -m .; } >> "$out/resources.log"; sleep 60; done) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
+          xvfb-run -a python3 -I tests/fixtures/t320/visual.py "$input/solidcraft-cli" "$input" "$out/exports" 2>&1 | tee "$out/visual-run.log"
+          grep -F 'manual visual acceptance pending' "$out/visual-run.log"
+          test -s "$out/exports/checks.json"
+          printf '%s\n' 'PASS: automated corrected-layout checks only; PNG/SVG visual inspection pending' > "$out/result.txt"
+      - name: Seal final evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t320/results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum --strict --check SHA256SUMS)
+      - name: Upload final evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t320-visual-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t320/results
+          if-no-files-found: error
+          retention-days: 14
