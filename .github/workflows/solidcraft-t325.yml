@@ -1,0 +1,78 @@
+name: SolidCraft T325 - W23 review fixture correction
+on:
+  push:
+    branches: [tests/solidcraft-t325]
+permissions:
+  contents: read
+  actions: read
+env:
+  PR_HEAD: 624b3c70728a6f4b1f2ec11cd4f2ddc2d3c9eed0
+  BUNDLE_BLOB: 567a3e0442646c158962e61f473f0cfffab1a0fe
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  LC_ALL: C
+  RUST_MIN_STACK: '8388608'
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+jobs:
+  review-check:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t325'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify test inputs and prepare CLI environment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t325/results"
+          mkdir -p "$out"
+          bash -n tests/fixtures/t325/check.sh
+          for script in static replay; do
+            python3 -I -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); compile(p.read_text(),str(p),"exec")' "tests/fixtures/t325/$script.py"
+          done
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t325.yml tests/fixtures/t325/bundle.json tests/fixtures/t325/check.sh tests/fixtures/t325/replay.py tests/fixtures/t325/static.py)"
+          gh api repos/Benny1496/solidcraft/actions/artifacts/15939570489 > "$out/artifact-metadata.json"
+          jq -e '.digest == "sha256:dc6af6f139331586efe4d93d3e674d0bb968566a01d3d1661f04f6340965eff6" and .workflow_run.id == 47533323335 and .expired == false' "$out/artifact-metadata.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth x11-utils fonts-dejavu-core
+          install -d -m 700 "$RUNNER_TEMP/t325-xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t325-xdg" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+          { date -u; rustc --version; free -h; df -h .; } > "$out/runtime.txt"
+      - name: Download verified T319 CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15939570489'
+          run-id: '47533323335'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t325/input
+          digest-mismatch: error
+      - name: Check corrected fixtures and replay exact command sequences
+        shell: bash
+        run: bash tests/fixtures/t325/check.sh
+      - name: Seal evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t325/results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t325-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t325/results
+          if-no-files-found: error
+          retention-days: 14
