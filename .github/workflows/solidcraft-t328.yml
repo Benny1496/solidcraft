@@ -1,0 +1,117 @@
+name: SolidCraft T328 - Native drawing integration and M2 regression
+on:
+  push:
+    branches: [tests/solidcraft-t328]
+permissions:
+  contents: read
+  actions: read
+env:
+  PR_HEAD: ef1296bcb384de826e6ff02ba1cc2914d578face
+  TESTED_TREE: 700191d1ab4dcbd8d6ca5120d76ce4b569387976
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  CARGO_TERM_COLOR: never
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+  LC_ALL: C
+jobs:
+  drawing-native:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t328'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify fixtures and T327 artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t328-results"
+          mkdir -p "$out" "$RUNNER_TEMP/t328-scripts"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t328.yml tests/fixtures/t328/setup.sh tests/fixtures/t328/test.sh)"
+          for name in setup test; do
+            bash -n "tests/fixtures/t328/$name.sh"
+            cp "tests/fixtures/t328/$name.sh" "$RUNNER_TEMP/t328-scripts/"
+          done
+          gh api repos/Benny1496/solidcraft/actions/artifacts/15958355067 > "$out/t327-artifact.json"
+          jq -e '.digest == "sha256:35c09ea2dd229cda3158fd1c8a662c2ada0b4072e4d24abc869ee9154f8727e3" and .workflow_run.id == 47579756367 and .expired == false' "$out/t327-artifact.json"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+      - name: Download exact T327 combined source patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15958355067'
+          run-id: '47579756367'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t328-input
+          digest-mismatch: error
+      - name: Reproduce reviewed candidate and check formatting
+        shell: bash
+        run: bash "$RUNNER_TEMP/t328-scripts/setup.sh"
+      - name: Install native dependencies and prepare graphics
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools libudev-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libasound2-dev pkg-config xvfb xauth x11-utils libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev fonts-dejavu-core
+          install -d -m 700 "$RUNNER_TEMP/t328-xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t328-xdg" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t328-xdg"
+          out="$RUNNER_TEMP/t328-results"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+          bash scripts/ci/build-jobs.sh
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Restore compatible native build cache if available
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        continue-on-error: true
+        with:
+          key: native-tests
+          save-if: false
+      - name: Reserve memory for native test compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          if (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) < 8388608 )); then
+            test "$(df -PB1 "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 21474836480
+            file="$RUNNER_TEMP/t328.swap"
+            sudo fallocate -l 8G "$file"
+            sudo chmod 600 "$file"
+            sudo mkswap "$file"
+            sudo swapon "$file"
+          fi
+          { swapon --show; free -m; df -h .; } > "$RUNNER_TEMP/t328-results/memory.txt"
+      - name: Compile once and run affected drawing modules
+        shell: bash
+        run: bash "$RUNNER_TEMP/t328-scripts/test.sh"
+      - name: Seal result evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t328-results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t328-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t328-results
+          if-no-files-found: error
+          retention-days: 14
