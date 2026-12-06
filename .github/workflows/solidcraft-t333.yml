@@ -1,0 +1,159 @@
+name: SolidCraft T333 - PR16310 exact T332 native build archive
+on:
+  push:
+    branches: [tests/solidcraft-t333]
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE_TREE: f81090a6a8c545ca20ab9d8a5ad52070a8706ee6
+  MAIN_NEW: 2203e29baa70bfe97d28385c1c15e67703bc50c6
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  CARGO_TERM_COLOR: never
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+  LC_ALL: C
+jobs:
+  build:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t333'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify T332 evidence identity and script
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t333-results"
+          mkdir -p "$out"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t333.yml tests/fixtures/t333/build.sh tests/fixtures/t333/resources.sh)"
+          bash -n tests/fixtures/t333/build.sh
+          bash -n tests/fixtures/t333/resources.sh
+          cp tests/fixtures/t333/build.sh "$RUNNER_TEMP/t333-build.sh"
+          cp tests/fixtures/t333/resources.sh "$RUNNER_TEMP/t333-resources.sh"
+          gh api repos/Benny1496/solidcraft/actions/artifacts/15981239317 > "$out/t332-artifact.json"
+          jq -e '.digest == "sha256:c2afe70d830d4a57147cf4e1cdc3e0688442feaa3a13b6fe93c402cff909b707" and .workflow_run.id == 47630170031 and .expired == false' "$out/t332-artifact.json"
+      - name: Download exact T332 integration patch and test identities
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15981239317'
+          run-id: '47630170031'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t333-input
+          digest-mismatch: error
+      - name: Restore exact T332 source tree without repeating integration checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/t333-input"
+          out="$RUNNER_TEMP/t333-results"
+          (cd "$input"; sha256sum --strict -c SHA256SUMS) | tee "$out/t332-checksums.log"
+          printf '%s\n' 28bfa6180e17c1837a951001e135ecdab1571529 "$CANDIDATE_TREE" "$MAIN_NEW" | cmp - "$input/merged-candidate.txt"
+          test "$(cat "$input/build-exit.txt")" = 0
+          test "$(cat "$input/build-tee-exit.txt")" = 0
+          test "$(wc -l < "$input/merged-pr-files.txt")" -eq 12
+          test "$(wc -l < "$input/expected-tests.txt")" -eq 20
+          git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/tangency-labs/solidcraft.git "$MAIN_NEW"
+          test "$(git rev-parse FETCH_HEAD)" = "$MAIN_NEW"
+          git switch --detach FETCH_HEAD
+          test -z "$(git status --porcelain)"
+          git apply --check --index "$input/merged-pr.patch"
+          git apply --index "$input/merged-pr.patch"
+          test "$(git write-tree)" = "$CANDIDATE_TREE"
+          git diff --cached --name-only | cmp - "$input/merged-pr-files.txt"
+          export GIT_AUTHOR_DATE="$(git show -s --format=%cI "$MAIN_NEW")"
+          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          git -c user.name='SolidCraft validation' -c user.email='validation@example.invalid' commit --no-gpg-sign -m 'T333 exact T332 native source'
+          git update-ref refs/remotes/origin/main "$MAIN_NEW"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          git show -s --format='%H%n%T%n%P' HEAD | tee "$out/candidate.txt"
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Install native dependencies and prepare graphics
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools libudev-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libasound2-dev pkg-config xvfb xauth x11-utils libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev fonts-dejavu-core
+          install -d -m 700 "$RUNNER_TEMP/t333-xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t333-xdg" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t333-xdg"
+          out="$RUNNER_TEMP/t333-results"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+          bash scripts/ci/build-jobs.sh
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Restore compatible native build cache if available
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        continue-on-error: true
+        with:
+          key: native-tests
+          save-if: false
+      - name: Reserve memory for native test compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          if (( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo) < 8388608 )); then
+            test "$(df -PB1 "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 21474836480
+            file="$RUNNER_TEMP/t333.swap"
+            sudo fallocate -l 8G "$file"
+            sudo chmod 600 "$file"
+            sudo mkswap "$file"
+            sudo swapon "$file"
+          fi
+          { swapon --show; free -m; df -h .; } > "$RUNNER_TEMP/t333-results/memory.txt"
+      - name: Build once and seal reusable Nextest archive
+        id: archive
+        shell: bash
+        run: bash "$RUNNER_TEMP/t333-build.sh"
+      - name: Upload reusable native archive
+        if: steps.archive.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t333-ui-archive-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t333-archive
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Record source-verified runtime package inputs after archive upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/t333-resources.sh" 2>&1 | tee "$RUNNER_TEMP/t333-results/resources-manifest.log"
+          printf '%s\n' 'PASS: reusable UI archive uploaded and resource manifest recorded; no functional tests executed.' | tee "$RUNNER_TEMP/t333-results/result.txt"
+      - name: Seal build evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t333-results"
+          mkdir -p "$out"
+          { date -u; free -h; df -h .; } > "$out/resources-final.txt"
+          if ! test -s "$out/result.txt"; then
+            printf '%s\n' 'INCOMPLETE OR FAILED: inspect build evidence; no functional tests executed.' > "$out/result.txt"
+          fi
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+      - name: Upload build evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t333-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t333-results
+          if-no-files-found: error
+          retention-days: 14
