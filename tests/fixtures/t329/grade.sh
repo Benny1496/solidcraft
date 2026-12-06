@@ -1,31 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
-out="$RUNNER_TEMP/t328-results"
+out="$RUNNER_TEMP/t329-results"
+input="$RUNNER_TEMP/t329-input"
+mkdir -p "$out"
+(cd "$input"; sha256sum --strict -c SHA256SUMS) | tee "$out/t328-check.txt"
+printf '%s\n' 817a00ac1e7d42280afc415b18638c2f72ca93f7 700191d1ab4dcbd8d6ca5120d76ce4b569387976 ef1296bcb384de826e6ff02ba1cc2914d578face | cmp - "$input/candidate.txt"
+test "$(cat "$input/nextest-exit.txt")" = 0
+test "$(cat "$input/tee-exit.txt")" = 0
+grep -F 'unknown argument' "$input/known-failing.log" | grep -F -- '--nextest-exit'
+git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/Benny1496/solidcraft.git "$PR_HEAD"
+git switch --detach FETCH_HEAD
+test "$(git rev-parse HEAD)" = "$PR_HEAD"
+git apply --check --index "$input/reviewed-candidate.patch"
+git apply --index "$input/reviewed-candidate.patch"
+test "$(git write-tree)" = "$TESTED_TREE"
+git diff --cached --check
+git diff --cached --name-only > "$out/changed-files.txt"
+cmp "$input/changed-files.txt" "$out/changed-files.txt"
+test "$(wc -l < "$out/changed-files.txt")" -eq 9
+git -c user.name='SolidCraft validation' -c user.email='validation@example.invalid' commit -m 'T329 reproduce exact T328 tested tree for grading only'
 test "$(git rev-parse HEAD^{tree})" = "$TESTED_TREE"
 test -z "$(git status --porcelain --untracked-files=no)"
-junit="$CARGO_TARGET_DIR/nextest/ci/junit.xml"
-if [ -e "$junit" ]; then
-    test -f "$junit" && test ! -L "$junit"
-    mv "$junit" "$out/previous-junit.xml"
-fi
-filter='package(=solidcraft-ui-egui) & test(/^drawing_(workspace|sheet_page|attention_card|dimension_status|dimension_repair|repair_ui|status_engine|status_controller)::/)'
-printf '%s\n' "$filter" > "$out/test-filter.txt"
-{ date -u; rustc -vV; cargo -V; cargo nextest --version; free -h; df -h .; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; } > "$out/runtime.txt"
-(while :; do { date -u; free -m; df -m .; cat /proc/pressure/{cpu,memory,io}; } >> "$out/resources.log"; sleep 60; done) &
-monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true' EXIT
-set +e
-xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX -nolisten tcp' cargo nextest run -p solidcraft-ui-egui --lib --cargo-profile ci --locked --cargo-verbose --profile ci --ignore-default-filter --no-tests=fail --no-fail-fast --retries 0 --test-threads 2 -E "$filter" 2>&1 | tee "$out/nextest.log"
-codes=("${PIPESTATUS[@]}")
-set -e
-printf '%s\n' "${codes[0]}" > "$out/nextest-exit.txt"
-printf '%s\n' "${codes[1]}" > "$out/tee-exit.txt"
-test "${codes[1]}" -eq 0
-test "${codes[0]}" -eq 0 || test "${codes[0]}" -eq 100
-test -s "$junit"
-cp "$junit" "$out/junit.xml"
-grep -Ec '^[[:space:]]*Fresh ' "$out/nextest.log" > "$out/fresh-count.txt" || true
-grep -Ec '^[[:space:]]*Compiling ' "$out/nextest.log" > "$out/compiling-count.txt" || true
+git show -s --format='%H%n%T%n%P' HEAD > "$out/candidate.txt"
+cp "$input/junit.xml" "$out/junit.xml"
 python3 -I - "$out/junit.xml" <<'PY'
 import json,pathlib,sys,xml.etree.ElementTree as ET
 p=pathlib.Path(sys.argv[1])
@@ -58,8 +55,13 @@ print(json.dumps(summary,indent=2))
 assert required<=set(active),summary
 assert all(active.values()),summary
 PY
-cargo xtask known-failing --junit "$out/junit.xml" --nextest-exit "${codes[0]}" 2>&1 | tee "$out/known-failing.log"
-test "${codes[0]}" -eq 0
+
+cmp "$input/junit-summary.json" "$out/junit-summary.json"
+jq -e '.executed == 169 and .passed == 169 and .failed == [] and .missing_required == [] and (.required | length) == 12' "$out/junit-summary.json"
+# The pinned version accepts --junit, but not --nextest-exit.
+# Preserve Nextest's original exit code separately, as checked above.
+cargo xtask known-failing --junit "$out/junit.xml" 2>&1 | tee "$out/known-failing.log"
+cmp "$input/junit.xml" "$out/junit.xml"
 test "$(git rev-parse HEAD^{tree})" = "$TESTED_TREE"
 test -z "$(git status --porcelain --untracked-files=no)"
-printf '%s\n' 'PASS: affected native UI drawing test modules including M2 widget clicks, deferred update and record-based locations on exact T327 tree; no standalone desktop window or full CI run.' > "$out/result.txt"
+printf '%s\n' 'PASS: original T328 169/169 native tests and 12/12 required tests verified, official pinned-version known-failing grading passed. No native test rebuild or rerun; T329 is grading only.' > "$out/result.txt"

@@ -1,0 +1,65 @@
+name: SolidCraft T329 - T328 sealed native results grading only
+on:
+  push:
+    branches: [tests/solidcraft-t329]
+permissions:
+  contents: read
+  actions: read
+env:
+  PR_HEAD: ef1296bcb384de826e6ff02ba1cc2914d578face
+  TESTED_TREE: 700191d1ab4dcbd8d6ca5120d76ce4b569387976
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  grade:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t329'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify grading inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t329-results"
+          mkdir -p "$out"
+          bash -n tests/fixtures/t329/grade.sh
+          cp tests/fixtures/t329/grade.sh "$RUNNER_TEMP/t329-grade.sh"
+          test "$(git ls-tree -r --name-only HEAD)" = "$(printf '%s\n' .github/workflows/solidcraft-t329.yml tests/fixtures/t329/grade.sh)"
+          gh api repos/Benny1496/solidcraft/actions/artifacts/15975332487 > "$out/artifact.json"
+          jq -e '.digest == "sha256:fad6dd8efc7f665dd9d35c54ad31a5dec3317f153332bc40680ef744c8e3aee0" and .workflow_run.id == 47617169659 and .expired == false' "$out/artifact.json"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Download original native test evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15975332487'
+          run-id: '47617169659'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t329-input
+          digest-mismatch: error
+      - name: Grade original results using the pinned official command
+        shell: bash
+        run: bash "$RUNNER_TEMP/t329-grade.sh"
+      - name: Seal evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t329-results"
+          mkdir -p "$out"
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t329-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t329-results
+          if-no-files-found: error
+          retention-days: 14
