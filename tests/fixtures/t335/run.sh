@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-out="$RUNNER_TEMP/t334-results"
-a="$RUNNER_TEMP/t334-archive"
-e="$RUNNER_TEMP/t334-evidence"
+out="$RUNNER_TEMP/t335-results"
+a="$RUNNER_TEMP/t335-archive"
+e="$RUNNER_TEMP/t335-evidence"
 mkdir -p "$out"
 (cd "$a"; sha256sum --strict -c SHA256SUMS)
 (cd "$e"; sha256sum --strict -c SHA256SUMS)

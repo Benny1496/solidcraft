@@ -1,7 +1,7 @@
-name: SolidCraft T334 - PR16310 archive-only native acceptance
+name: SolidCraft T335 - PR16310 archive-only native acceptance
 on:
   push:
-    branches: [tests/solidcraft-t334]
+    branches: [tests/solidcraft-t335]
 permissions:
   contents: read
   actions: read
@@ -23,7 +23,7 @@ env:
   LC_ALL: C
 jobs:
   final:
-    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t334'
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t335'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -34,9 +34,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/t334-results"
-          bash -n tests/fixtures/t334/run.sh
-          cp tests/fixtures/t334/run.sh "$RUNNER_TEMP/t334-run.sh"
+          mkdir -p "$RUNNER_TEMP/t335-results"
+          bash -n tests/fixtures/t335/run.sh
+          cp tests/fixtures/t335/run.sh "$RUNNER_TEMP/t335-run.sh"
           rustup toolchain install 1.99.1 --profile minimal
       - name: Install native dependencies and prepare graphics
         shell: bash
@@ -44,10 +44,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools libudev-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libasound2-dev pkg-config xvfb xauth x11-utils libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev fonts-dejavu-core
-          install -d -m 700 "$RUNNER_TEMP/t334-xdg"
-          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t334-xdg" >> "$GITHUB_ENV"
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t334-xdg"
-          out="$RUNNER_TEMP/t334-results"
+          install -d -m 700 "$RUNNER_TEMP/t335-xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t335-xdg" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t335-xdg"
+          out="$RUNNER_TEMP/t335-results"
           xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
           grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
           xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
@@ -61,7 +61,7 @@ jobs:
           run-id: '47636301352'
           github-token: ${{ github.token }}
           repository: Benny1496/solidcraft
-          path: ${{ runner.temp }}/t334-archive
+          path: ${{ runner.temp }}/t335-archive
           digest-mismatch: error
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -69,23 +69,23 @@ jobs:
           run-id: '47636301352'
           github-token: ${{ github.token }}
           repository: Benny1496/solidcraft
-          path: ${{ runner.temp }}/t334-evidence
+          path: ${{ runner.temp }}/t335-evidence
           digest-mismatch: error
       - name: Verify archive and execute exact 20 native tests
         shell: bash
-        run: bash "$RUNNER_TEMP/t334-run.sh"
+        run: bash "$RUNNER_TEMP/t335-run.sh"
       - name: Seal evidence
         if: always() && !cancelled()
         shell: bash
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t334-results"
+          out="$RUNNER_TEMP/t335-results"
           mkdir -p "$out"
           (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum -c SHA256SUMS)
       - name: Upload evidence
         if: always() && !cancelled()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f3752f3646cd9
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: t334-results-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/t334-results
+          name: t335-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t335-results
           if-no-files-found: error
