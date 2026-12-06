@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-out="$RUNNER_TEMP/t330-results"
-native="$RUNNER_TEMP/t330-native"
-grade="$RUNNER_TEMP/t330-grade"
+out="$RUNNER_TEMP/t331-results"
+native="$RUNNER_TEMP/t331-native"
+grade="$RUNNER_TEMP/t331-grade"
 mkdir -p "$out"
 (cd "$native"; sha256sum --strict -c SHA256SUMS) | tee "$out/t328-check.txt"
 (cd "$grade"; sha256sum --strict -c SHA256SUMS) | tee "$out/t329-check.txt"
@@ -93,4 +93,17 @@ record_refs > "$out/refs-after.txt"
 test "$(head -n1 "$out/refs-after.txt" | cut -f1)" = "$PR_HEAD"
 printf '%s\n' "$MAIN" "$BASE" "$oldtree" "$newtree" > "$out/merge-pins.txt"
 test -z "$(git status --porcelain)"
-printf '%s\n' 'PASS: exact tested candidate, clean three-way merge against pinned main, nine correction paths and twelve PR paths preserved. See product blob report and live ref records. No runtime test on merged tree, no product push.' > "$out/result.txt"
+
+
+# Make a local one-parent merge preview on the pinned main snapshot.
+preview=$(printf '%s\n' 'T331 local PR16310 integration preview' | git -c user.name='SolidCraft validation' -c user.email='validation@example.invalid' commit-tree "$newtree" -p "$MAIN")
+git switch --detach "$preview"
+git update-ref refs/remotes/origin/main "$MAIN"
+test "$(git rev-parse HEAD^{tree})" = "$newtree"
+test "$(git rev-parse HEAD^)" = "$MAIN"
+test "$(git merge-base HEAD refs/remotes/origin/main)" = "$MAIN"
+git diff --name-only "$MAIN" HEAD > "$out/repo-check-scope.txt"
+cmp "$out/merged-pr-files.txt" "$out/repo-check-scope.txt"
+git show -s --format='%H%n%T%n%P' HEAD > "$out/merged-candidate.txt"
+git diff --check "$MAIN" HEAD
+test -z "$(git status --porcelain)"
