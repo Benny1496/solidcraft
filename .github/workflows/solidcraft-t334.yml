@@ -1,0 +1,91 @@
+name: SolidCraft T334 - PR16310 archive-only native acceptance
+on:
+  push:
+    branches: [tests/solidcraft-t334]
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE_TREE: f81090a6a8c545ca20ab9d8a5ad52070a8706ee6
+  MAIN_NEW: 2203e29baa70bfe97d28385c1c15e67703bc50c6
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CARGO_BUILD_JOBS: '2'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '8388608'
+  CARGO_TERM_COLOR: never
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: '1'
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  GALLIUM_DRIVER: llvmpipe
+  LC_ALL: C
+jobs:
+  final:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-t334'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t334-results"
+          bash -n tests/fixtures/t334/run.sh
+          cp tests/fixtures/t334/run.sh "$RUNNER_TEMP/t334-run.sh"
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Install native dependencies and prepare graphics
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools libudev-dev libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libasound2-dev pkg-config xvfb xauth x11-utils libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev fonts-dejavu-core
+          install -d -m 700 "$RUNNER_TEMP/t334-xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/t334-xdg" >> "$GITHUB_ENV"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/t334-xdg"
+          out="$RUNNER_TEMP/t334-results"
+          xvfb-run -a glxinfo -B > "$out/glxinfo.txt"
+          grep -Ei 'OpenGL renderer string:.*llvmpipe' "$out/glxinfo.txt"
+          xvfb-run -a vulkaninfo --summary > "$out/vulkaninfo.txt" 2>&1
+          grep -Ei 'deviceName.*(llvmpipe|lavapipe)' "$out/vulkaninfo.txt"
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15983681678'
+          run-id: '47636301352'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t334-archive
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '15983023295'
+          run-id: '47636301352'
+          github-token: ${{ github.token }}
+          repository: Benny1496/solidcraft
+          path: ${{ runner.temp }}/t334-evidence
+          digest-mismatch: error
+      - name: Verify archive and execute exact 20 native tests
+        shell: bash
+        run: bash "$RUNNER_TEMP/t334-run.sh"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t334-results"
+          mkdir -p "$out"
+          (cd "$out"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum -c SHA256SUMS)
+      - name: Upload evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f3752f3646cd9
+        with:
+          name: t334-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/t334-results
+          if-no-files-found: error
