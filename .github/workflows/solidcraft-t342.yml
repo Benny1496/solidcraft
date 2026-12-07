@@ -1,7 +1,7 @@
-name: SolidCraft T341 - W23 combined drawing checks
+name: SolidCraft T342 - W23 repair safeguards
 on:
   push:
-    branches: [tests/solidcraft-t341]
+    branches: [tests/solidcraft-t342]
 permissions:
   contents: read
 jobs:
@@ -24,12 +24,12 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t341"
+          out="$RUNNER_TEMP/t342"
           mkdir -p "$out"
-          git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git daf4400dc4f180ab11b2fc0298fc60745b378722
-          cp tests/fixtures/t341/new-test.rs "$RUNNER_TEMP/new-test.rs"
+          git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 1031ae5ef99ba7b5e1d39b7e2b4f3a66b5d8d597
+          cp tests/fixtures/t342/new-test.rs "$RUNNER_TEMP/new-test.rs"
           git switch --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = daf4400dc4f180ab11b2fc0298fc60745b378722
+          test "$(git rev-parse HEAD)" = 1031ae5ef99ba7b5e1d39b7e2b4f3a66b5d8d597
           git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
           git grep -n -E 'fn .*([Dd]efer|out_of_date|held_drawing|repair|assembly_sheet)' -- crates/engine/src crates/ui-egui/src > "$out/inventory.txt"
           printf "\n#[test]\n" >> crates/engine/src/cmd/drawing_table_tests.rs
@@ -40,10 +40,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t341.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t341.swap"
-            sudo mkswap "$RUNNER_TEMP/t341.swap"
-            sudo swapon "$RUNNER_TEMP/t341.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t342.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t342.swap"
+            sudo mkswap "$RUNNER_TEMP/t342.swap"
+            sudo swapon "$RUNNER_TEMP/t342.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
@@ -51,32 +51,32 @@ jobs:
       - name: Build reusable archive
         run: |
           set -euo pipefail
-          cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --archive-file "$RUNNER_TEMP/t341-engine.tar.zst" 2>&1 | tee "$RUNNER_TEMP/t341/build.log"
-          sha256sum "$RUNNER_TEMP/t341-engine.tar.zst" > "$RUNNER_TEMP/t341/archive.sha256"
+          cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --archive-file "$RUNNER_TEMP/t342-engine.tar.zst" 2>&1 | tee "$RUNNER_TEMP/t342/build.log"
+          sha256sum "$RUNNER_TEMP/t342-engine.tar.zst" > "$RUNNER_TEMP/t342/archive.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: t341-engine
-          path: ${{ runner.temp }}/t341-engine.tar.zst
+          name: t342-engine
+          path: ${{ runner.temp }}/t342-engine.tar.zst
           compression-level: 0
-      - name: Run exact twelve W23 tests
+      - name: Run exact thirteen W23 tests
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t341"
-          filter='test(/(^|::)(the_assembly_sheets_parts_list_matches_the_hand_counts|the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening|a_purchased_screw_keeps_the_assembly_sheets_counts|a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level|balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay|balloons_on_the_assembly_sheet_read_their_holders_row|the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder|the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model|the_open_assembly_sheet_follows_a_deleted_holder|the_assembly_sheets_views_keep_what_they_show_through_the_model|w23_open_sheet_automatic_and_deferred_updates|w23_open_sheet_tables_balloons_and_dimensions)$/)'
+          out="$RUNNER_TEMP/t342"
+          filter='test(/(^|::)(the_assembly_sheets_parts_list_matches_the_hand_counts|the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening|a_purchased_screw_keeps_the_assembly_sheets_counts|a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level|balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay|balloons_on_the_assembly_sheet_read_their_holders_row|the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder|the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model|the_open_assembly_sheet_follows_a_deleted_holder|the_assembly_sheets_views_keep_what_they_show_through_the_model|w23_open_sheet_automatic_and_deferred_updates|w23_open_sheet_tables_balloons_and_dimensions|w23_repair_refuses_missing_occurrence_and_preserves_sheet)$/)'
           printf '%s\n' "$filter" > "$out/filter.txt"
           xvfb-run -a cargo nextest run -p solidcraft-engine --lib --profile ci --cargo-profile ci --ignore-default-filter -E "$filter" --no-tests=fail --no-fail-fast --retries 0 2>&1 | tee "$out/nextest.log"
           cp target/nextest/ci/junit.xml "$out/junit.xml"
-          python3 -c 'import xml.etree.ElementTree as E,sys,re; t=E.parse(sys.argv[1]).findall(".//testcase"); names=set(re.search(r"\)\(([^)]+)\)\$",open(sys.argv[2]).read()).group(1).split("|")); assert len(t)==12 and {x.attrib["name"].split("::")[-1] for x in t}==names and not any(x.find(k) is not None for x in t for k in ("failure","error","skipped"))' "$out/junit.xml" "$out/filter.txt"
-          echo 'PASS: 12/12 W23 combined drawing checks' > "$out/result.txt"
+          python3 -c 'import xml.etree.ElementTree as E,sys,re; t=E.parse(sys.argv[1]).findall(".//testcase"); names=set(re.search(r"\)\(([^)]+)\)\$",open(sys.argv[2]).read()).group(1).split("|")); assert len(t)==13 and {x.attrib["name"].split("::")[-1] for x in t}==names and not any(x.find(k) is not None for x in t for k in ("failure","error","skipped"))' "$out/junit.xml" "$out/filter.txt"
+          echo 'PASS: 13/13 W23 repair safeguards' > "$out/result.txt"
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t341"
-          cd "$RUNNER_TEMP/t341"
+          mkdir -p "$RUNNER_TEMP/t342"
+          cd "$RUNNER_TEMP/t342"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t341-results
-          path: ${{ runner.temp }}/t341
+          name: t342-results
+          path: ${{ runner.temp }}/t342
