@@ -1,7 +1,7 @@
-name: SolidCraft T343 - W23 repair undo redo
+name: SolidCraft T343-R1 - W23 repair undo redo
 on:
   push:
-    branches: [tests/solidcraft-t343]
+    branches: [tests/solidcraft-t343-r1]
 permissions:
   contents: read
 jobs:
@@ -24,10 +24,10 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t343"
+          out="$RUNNER_TEMP/t343-r1"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 3ca5b741c0d4c5c4bacd389b772932fbfdf1a92b
-          cp tests/fixtures/t343/new-test.rs "$RUNNER_TEMP/new-test.rs"
+          cp tests/fixtures/t343-r1/new-test.rs "$RUNNER_TEMP/new-test.rs"
           git switch --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = 3ca5b741c0d4c5c4bacd389b772932fbfdf1a92b
           git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
@@ -40,28 +40,31 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t343.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t343.swap"
-            sudo mkswap "$RUNNER_TEMP/t343.swap"
-            sudo swapon "$RUNNER_TEMP/t343.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t343-r1.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t343-r1.swap"
+            sudo mkswap "$RUNNER_TEMP/t343-r1.swap"
+            sudo swapon "$RUNNER_TEMP/t343-r1.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Build reusable archive
+      - name: Restore exact-source Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t343-r1-ubuntu24-x64-rust1.99.1-3ca5b741-e5a0d219-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+      - name: Build selected engine test binary once
         run: |
           set -euo pipefail
-          cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --archive-file "$RUNNER_TEMP/t343-engine.tar.zst" 2>&1 | tee "$RUNNER_TEMP/t343/build.log"
-          sha256sum "$RUNNER_TEMP/t343-engine.tar.zst" > "$RUNNER_TEMP/t343/archive.sha256"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: t343-engine
-          path: ${{ runner.temp }}/t343-engine.tar.zst
-          compression-level: 0
+          cargo test -p solidcraft-engine --lib --profile ci --no-run 2>&1 | tee "$RUNNER_TEMP/t343-r1/build.log"
       - name: Run exact fifteen W23 tests
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t343"
+          out="$RUNNER_TEMP/t343-r1"
           filter='test(/(^|::)(the_assembly_sheets_parts_list_matches_the_hand_counts|the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening|a_purchased_screw_keeps_the_assembly_sheets_counts|a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level|balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay|balloons_on_the_assembly_sheet_read_their_holders_row|the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder|the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model|the_open_assembly_sheet_follows_a_deleted_holder|the_assembly_sheets_views_keep_what_they_show_through_the_model|w23_open_sheet_automatic_and_deferred_updates|w23_open_sheet_tables_balloons_and_dimensions|w23_repair_refuses_missing_occurrence_and_preserves_sheet|w23_repair_edge_inside_surviving_occurrence|w23_repair_undo_redo_preserves_occurrence)$/)'
           printf '%s\n' "$filter" > "$out/filter.txt"
           xvfb-run -a cargo nextest run -p solidcraft-engine --lib --profile ci --cargo-profile ci --ignore-default-filter -E "$filter" --no-tests=fail --no-fail-fast --retries 0 2>&1 | tee "$out/nextest.log"
@@ -71,12 +74,22 @@ jobs:
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t343"
-          cd "$RUNNER_TEMP/t343"
+          mkdir -p "$RUNNER_TEMP/t343-r1"
+          cd "$RUNNER_TEMP/t343-r1"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t343-results
-          path: ${{ runner.temp }}/t343
+          name: t343-r1-results
+          path: ${{ runner.temp }}/t343-r1
+      - name: Save exact-source Cargo cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
