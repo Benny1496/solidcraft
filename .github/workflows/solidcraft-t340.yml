@@ -1,0 +1,82 @@
+name: SolidCraft T340 - W23 automatic and deferred updates
+on:
+  push:
+    branches: [tests/solidcraft-t340]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '8388608'
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      GALLIUM_DRIVER: llvmpipe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pin upstream and inventory
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t340"
+          mkdir -p "$out"
+          git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git ad43d1b73e9846e556325e695f1e6f25bc670ad1
+          cp tests/fixtures/t340/new-test.rs "$RUNNER_TEMP/new-test.rs"
+          git switch --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = ad43d1b73e9846e556325e695f1e6f25bc670ad1
+          git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
+          git grep -n -E 'fn .*([Dd]efer|out_of_date|held_drawing|repair|assembly_sheet)' -- crates/engine/src crates/ui-egui/src > "$out/inventory.txt"
+          printf "\n#[test]\n" >> crates/engine/src/cmd/drawing_table_tests.rs
+          cat "$RUNNER_TEMP/new-test.rs" >> crates/engine/src/cmd/drawing_table_tests.rs
+          git diff --check
+          git diff > "$out/test.patch"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t340.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t340.swap"
+            sudo mkswap "$RUNNER_TEMP/t340.swap"
+            sudo swapon "$RUNNER_TEMP/t340.swap"
+          fi
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Build reusable archive
+        run: |
+          set -euo pipefail
+          cargo nextest archive -p solidcraft-engine --lib --cargo-profile ci --archive-file "$RUNNER_TEMP/t340-engine.tar.zst" 2>&1 | tee "$RUNNER_TEMP/t340/build.log"
+          sha256sum "$RUNNER_TEMP/t340-engine.tar.zst" > "$RUNNER_TEMP/t340/archive.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: t340-engine
+          path: ${{ runner.temp }}/t340-engine.tar.zst
+          compression-level: 0
+      - name: Run exact eleven W23 tests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t340"
+          filter='test(/(^|::)(the_assembly_sheets_parts_list_matches_the_hand_counts|the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening|a_purchased_screw_keeps_the_assembly_sheets_counts|a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level|balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay|balloons_on_the_assembly_sheet_read_their_holders_row|the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder|the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model|the_open_assembly_sheet_follows_a_deleted_holder|the_assembly_sheets_views_keep_what_they_show_through_the_model|w23_open_sheet_automatic_and_deferred_updates)$/)'
+          printf '%s\n' "$filter" > "$out/filter.txt"
+          xvfb-run -a cargo nextest run -p solidcraft-engine --lib --profile ci --cargo-profile ci --ignore-default-filter -E "$filter" --no-tests=fail --no-fail-fast --retries 0 2>&1 | tee "$out/nextest.log"
+          cp target/nextest/ci/junit.xml "$out/junit.xml"
+          python3 -c 'import xml.etree.ElementTree as E,sys,re; t=E.parse(sys.argv[1]).findall(".//testcase"); names=set(re.search(r"\)\(([^)]+)\)\$",open(sys.argv[2]).read()).group(1).split("|")); assert len(t)==11 and {x.attrib["name"].split("::")[-1] for x in t}==names and not any(x.find(k) is not None for x in t for k in ("failure","error","skipped"))' "$out/junit.xml" "$out/filter.txt"
+          echo 'PASS: 11/11 W23 baseline and update modes' > "$out/result.txt"
+      - name: Seal evidence
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/t340"
+          cd "$RUNNER_TEMP/t340"
+          free -h > resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: t340-results
+          path: ${{ runner.temp }}/t340
