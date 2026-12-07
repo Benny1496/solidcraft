@@ -273,3 +273,39 @@ fn w23_repair_refuses_missing_occurrence_and_preserves_sheet() {
     assert_eq!(inspect(&mut s, &balloons[1])["record"], before, "the lost balloon keeps its original reference");
     }
 }
+
+#[test]
+fn w23_repair_edge_inside_surviving_occurrence() {
+    let (mut s, _) = crate::tests::w23_assembly_sheet();
+    let exec = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+    let occurrence = exec(&mut s, "component.create", json!({"name": "RepairCoupon"}))["occurrence"].clone();
+    exec(&mut s, "solid.box", json!({"length": 80, "width": 40, "height": 30, "corner": [300, 0, 0], "body_name": "RepairCoupon", "operation": "new"}));
+    exec(&mut s, "component.activate", json!({"component": "root"}));
+    exec(&mut s, "drawing.create", json!({}));
+    let sheet = sheet_of(&s);
+    let drawing = ids::encode(s.drawing("test").unwrap().id);
+    let view = exec(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "front", "scale": "1:2", "position_mm": [150, 150]}))["view"].clone();
+    let added = exec(&mut s, "drawing.dimension.add", json!({"view": view, "kind": {"length": {"edge": {"point": [340, 0, 30], "path": [occurrence]}}}, "offset_mm": -12.5}));
+    assert_eq!(added["status"], "ok", "{added}");
+    assert_eq!(added["value"], json!(80.0));
+    exec(&mut s, "drawing.close", json!({}));
+    exec(&mut s, "component.activate", json!({"component": "RepairCoupon"}));
+    exec(&mut s, "solid.fillet", json!({"body": "RepairCoupon", "radius": 5, "edges": [[340, 0, 30]]}));
+    exec(&mut s, "component.activate", json!({"component": "root"}));
+    exec(&mut s, "drawing.open", json!({"drawing": drawing}));
+    let id = added["dimension"].clone();
+    let lost = exec(&mut s, "drawing.dimension.inspect", json!({"dimension": id}));
+    assert_eq!(lost["status"], "lost", "{lost}");
+    let steps = s.undo.len();
+    let repaired = exec(&mut s, "drawing.dimension.repair", json!({"dimension": id, "slot": "edge", "pick": {"edge": [340, 0, 25]}}));
+    assert_eq!(repaired["status"], "ok", "{repaired}");
+    assert_eq!(repaired["value"], json!(80.0));
+    assert_eq!(repaired["dimension"], id);
+    assert_eq!(repaired["view"], view);
+    assert_eq!(s.undo.len(), steps + 1);
+    let mut expected = lost["record"].clone();
+    let name = repaired["record"]["kind"]["length"]["edge"]["name"].clone();
+    assert_ne!(expected["kind"]["length"]["edge"]["name"], name);
+    expected["kind"]["length"]["edge"]["name"] = name;
+    assert_eq!(repaired["record"], expected);
+}
