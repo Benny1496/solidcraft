@@ -1,7 +1,7 @@
-name: SolidCraft T344 - W23 persistence and SVG export
+name: SolidCraft T344-R1 - W23 persistence and SVG export
 on:
   push:
-    branches: [tests/solidcraft-t344]
+    branches: [tests/solidcraft-t344-r1]
 permissions:
   contents: read
 jobs:
@@ -24,10 +24,10 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t344"
+          out="$RUNNER_TEMP/t344-r1"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git feb7a6ceaafe7c436fd439ac3932cfeb60b3b636
-          cp tests/fixtures/t344/new-test.rs "$RUNNER_TEMP/new-test.rs"
+          cp tests/fixtures/t344-r1/new-test.rs "$RUNNER_TEMP/new-test.rs"
           git switch --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = feb7a6ceaafe7c436fd439ac3932cfeb60b3b636
           git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
@@ -40,10 +40,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t344.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t344.swap"
-            sudo mkswap "$RUNNER_TEMP/t344.swap"
-            sudo swapon "$RUNNER_TEMP/t344.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t344-r1.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t344-r1.swap"
+            sudo mkswap "$RUNNER_TEMP/t344-r1.swap"
+            sudo swapon "$RUNNER_TEMP/t344-r1.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
@@ -56,33 +56,39 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t344-ubuntu24-x64-rust1.99.1-feb7a6ce-persistence-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+          key: t344-r1-ubuntu24-x64-rust1.99.1-feb7a6ce-persistence-v2-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
       - name: Build selected engine test binary once
         run: |
           set -euo pipefail
-          cargo test -p solidcraft-engine --lib --profile ci --no-run 2>&1 | tee "$RUNNER_TEMP/t344/build.log"
+          cargo test -p solidcraft-engine --lib --profile ci --no-run 2>&1 | tee "$RUNNER_TEMP/t344-r1/build.log"
       - name: Run exact sixteen W23 tests
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t344"
+          out="$RUNNER_TEMP/t344-r1"
           filter='test(/(^|::)(the_assembly_sheets_parts_list_matches_the_hand_counts|the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening|a_purchased_screw_keeps_the_assembly_sheets_counts|a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level|balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay|balloons_on_the_assembly_sheet_read_their_holders_row|the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder|the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model|the_open_assembly_sheet_follows_a_deleted_holder|the_assembly_sheets_views_keep_what_they_show_through_the_model|w23_open_sheet_automatic_and_deferred_updates|w23_open_sheet_tables_balloons_and_dimensions|w23_repair_refuses_missing_occurrence_and_preserves_sheet|w23_repair_edge_inside_surviving_occurrence|w23_repair_undo_redo_preserves_occurrence|w23_repaired_dimension_survives_save_reopen_and_svg_export)$/)'
           printf '%s\n' "$filter" > "$out/filter.txt"
+          set +e
           xvfb-run -a cargo nextest run -p solidcraft-engine --lib --profile ci --cargo-profile ci --ignore-default-filter -E "$filter" --no-tests=fail --no-fail-fast --retries 0 2>&1 | tee "$out/nextest.log"
-          cp target/nextest/ci/junit.xml "$out/junit.xml"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf "%s\n" "${codes[0]}" > "$out/nextest-exit.txt"
+          printf "%s\n" "${codes[1]}" > "$out/tee-exit.txt"
+          if [ -f target/nextest/ci/junit.xml ]; then cp target/nextest/ci/junit.xml "$out/junit.xml"; fi
+          test "${codes[0]}" = 0 && test "${codes[1]}" = 0
           python3 -c 'import xml.etree.ElementTree as E,sys,re; t=E.parse(sys.argv[1]).findall(".//testcase"); names=set(re.search(r"\)\(([^)]+)\)\$",open(sys.argv[2]).read()).group(1).split("|")); assert len(t)==16 and {x.attrib["name"].split("::")[-1] for x in t}==names and not any(x.find(k) is not None for x in t for k in ("failure","error","skipped"))' "$out/junit.xml" "$out/filter.txt"
           echo 'PASS: 16/16 W23 persistence and SVG export' > "$out/result.txt"
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t344"
-          cd "$RUNNER_TEMP/t344"
+          mkdir -p "$RUNNER_TEMP/t344-r1"
+          cd "$RUNNER_TEMP/t344-r1"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t344-results
-          path: ${{ runner.temp }}/t344
+          name: t344-r1-results
+          path: ${{ runner.temp }}/t344-r1
       - name: Save exact-source Cargo cache
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684

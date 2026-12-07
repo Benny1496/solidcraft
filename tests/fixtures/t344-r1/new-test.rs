@@ -394,15 +394,21 @@ fn w23_repaired_dimension_survives_save_reopen_and_svg_export() {
     assert_ne!(expected["kind"]["length"]["edge"]["name"], name);
     expected["kind"]["length"]["edge"]["name"] = name;
     assert_eq!(repaired["record"], expected);
-    let record = s.drawing("test").unwrap().to_json().unwrap();
+    let mut record: Value = serde_json::from_str(&s.drawing("test").unwrap().to_json().unwrap()).unwrap();
+    assert!(record["dimensions"][0].get("last_good").is_none());
+    assert_eq!(record["dimensions"][0]["id"], id);
+    record["dimensions"][0]["last_good"] = json!(80.0);
+    let mut saved_dimension = repaired["record"].clone();
+    saved_dimension["last_good"] = json!(80.0);
     let svg = exec(&mut s, "drawing.export", json!({"sheet": sheet}))["svg"].as_str().unwrap().to_owned();
     assert!(svg.contains("<svg"));
     let drawing_id = s.drawing("test").unwrap().id;
     let mut opened = crate::drawing_scene::tests::reopened(&mut s, drawing_id, "repair-roundtrip.solidcraft");
-    assert_eq!(opened.drawing("test").unwrap().to_json().unwrap(), record);
+    let actual: Value = serde_json::from_str(&opened.drawing("test").unwrap().to_json().unwrap()).unwrap();
+    assert_eq!(actual, record, "saved drawing must preserve every field and persist last_good");
     let read = exec(&mut opened, "drawing.dimension.inspect", json!({"dimension": id}));
     assert_eq!(read["status"], "ok");
     assert_eq!(read["value"], json!(80.0));
-    assert_eq!(read["record"], repaired["record"]);
+    assert_eq!(read["record"], saved_dimension);
     assert_eq!(exec(&mut opened, "drawing.export", json!({"sheet": sheet}))["svg"], json!(svg));
 }
