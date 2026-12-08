@@ -1,4 +1,4 @@
-name: SolidCraft Test 350 - T350-B W23 UI test binary build
+name: SolidCraft Test 350 - T350-C W23 UI function tests
 on:
   push:
     branches:
@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  ui_test_build:
+  ui_function_tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -27,7 +27,7 @@ jobs:
       - name: Pin Main and verify test overlay
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t350-b"
+          out="$RUNNER_TEMP/t350-c"
           overlay="$RUNNER_TEMP/t349-overlay"
           mkdir -p "$out" "$overlay"
           git rev-parse HEAD HEAD^{tree} > "$out/workflow-source.txt"
@@ -89,7 +89,7 @@ jobs:
           EOF
           python3 - <<'PY'
           import os, pathlib, re
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t350-b"
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t350-c"
           names = (out / "expected-engine.txt").read_text().splitlines()
           assert len(names) == len(set(names)) == 18
           found = {name: [] for name in names}
@@ -101,27 +101,32 @@ jobs:
           (out / "inventory.txt").write_text("\n".join(f"{n}: {ps}" for n, ps in found.items()) + "\n")
           assert all(len(ps) == 1 for ps in found.values()), found
           PY
-      - name: Build-only prerequisites
+      - name: Native function test prerequisites
         run: |
           set -euo pipefail
-          # Runtime graphics packages are installed in the separate function test job.
-          if ! command -v zstd >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends zstd
+          out="$RUNNER_TEMP/t350-c"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -qx 'install ok installed'; then missing+=("$p"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
           fi
-          command -v cc
+          dpkg-query -W -f='${Package} ${Version} ${Status}\n' "${packages[@]}" > "$out/packages.txt"
+          command -v xvfb-run
           command -v zstd
-          rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t350-b.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t350-b.swap"
-            sudo mkswap "$RUNNER_TEMP/t350-b.swap"
-            sudo swapon "$RUNNER_TEMP/t350-b.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t350-c.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t350-c.swap"
+            sudo mkswap "$RUNNER_TEMP/t350-c.swap"
+            sudo swapon "$RUNNER_TEMP/t350-c.swap"
           fi
       - name: Verify identical source and UI test selection
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t350-b"
+          out="$RUNNER_TEMP/t350-c"
           echo 'bdadd3ff0bd9e3b97406bee024e7f52102ab0c7a7245e6db57d3c4cd2d599a86  test.patch' | (cd "$out" && sha256sum -c -)
           echo '41b4a7b8d21ab01de977444a02db999506e3536bf1953b3e0a2c429856f0335e  input-sha256.txt' | (cd "$out" && sha256sum -c -)
           sha256sum -c "$out/input-sha256.txt"
@@ -133,7 +138,7 @@ jobs:
           NAMES
           python3 - <<'PY'
           import os, pathlib, re
-          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't350-b'
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't350-c'
           names = (out / 'expected-ui.txt').read_text().splitlines()
           assert len(names) == len(set(names)) == 4
           found = {name: [] for name in names}
@@ -145,7 +150,7 @@ jobs:
           (out / 'ui-inventory.txt').write_text('\n'.join(f'{n}: {ps}' for n, ps in found.items()) + '\n')
           assert all(ps == ['crates/ui-egui/src/drawing_workspace.rs'] for ps in found.values()), found
           PY
-      - name: Restore exact verified T350-A graphics cache
+      - name: Restore exact verified T350-B compiled cache
         id: restore
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -153,104 +158,135 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t350-a-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
+          key: t350-b-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
           fail-on-cache-miss: true
-      - name: Verify cache and build exact UI test program
+      - name: Verify restored checkpoint and exact test binary
         env:
           CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t350-b"
-          rustc -Vv > "$out/rustc.txt"
-          cargo -V > "$out/cargo.txt"
+          out="$RUNNER_TEMP/t350-c"
           printf '%s\n' "$CACHE_HIT" > "$out/cache-hit.txt"
           test "$CACHE_HIT" = true
-          test -d target/ci/deps
-          test -d "$HOME/.cargo/registry"
           find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/restored-inventory.txt"
-          echo '2c54bf1a884a2ad97154eda53b5504741beeed8a72fcfd6536c633433ec37fc3  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
+          echo '781256aabe29a9fb2186ae70a4cce5a61946d29a4cfb4880a02707c7dbc0e361  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
+          echo 'target/ci/deps/solidcraft_ui_egui-a1cad5f7ec2972c1' > "$out/binary-path.txt"
+          echo '4e0e524e230de970373edee71899c91450394c769613451616b51b005c7204cd  target/ci/deps/solidcraft_ui_egui-a1cad5f7ec2972c1' > "$out/binary-sha256.txt"
+          sha256sum -c "$out/binary-sha256.txt"
           echo 'e687d0cce8f1df3d99c299a33981254e0aaa99d7c59058f65dd3afe9ee8ecea3  target/ci/deps/solidcraft_engine-b6d91c3591af2fcd' > "$out/engine-binary-sha256.txt"
           sha256sum -c "$out/engine-binary-sha256.txt"
           echo '3a56961b7ca3394d8029b3453b52ddf5708fbf02e2bb59c7bec6afbb8d02fabb  expected-ui.txt' | (cd "$out" && sha256sum -c -)
-          set +e
-          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
-          codes=("${PIPESTATUS[@]}")
-          set -e
-          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/fetch.exit"
-          if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
-          set +e
-          cargo test --locked -p solidcraft-ui-egui --lib --profile ci --no-run --message-format=json-render-diagnostics 2>&1 | tee "$out/build.log"
-          codes=("${PIPESTATUS[@]}")
-          set -e
-          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/build.exit"
-          if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
-          python3 - <<'PY'
-          import json, os, pathlib, re
-          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't350-b'
-          root = pathlib.Path.cwd().resolve()
-          binaries = set()
-          finished = []
-          for line in (out / 'build.log').read_text().splitlines():
-              if not line.startswith('{'):
-                  continue
-              item = json.loads(line)
-              if item.get('reason') == 'build-finished':
-                  finished.append(item.get('success'))
-              if item.get('reason') != 'compiler-artifact':
-                  continue
-              target = item.get('target', {})
-              if (target.get('name') in ('solidcraft_ui_egui', 'solidcraft-ui-egui')
-                  and 'lib' in target.get('kind', [])
-                  and item.get('profile', {}).get('test') is True
-                  and item.get('executable')):
-                  p = pathlib.Path(item['executable']).resolve()
-                  assert p.parent == root / 'target/ci/deps', p
-                  assert re.fullmatch(r'solidcraft_ui_egui-[0-9a-f]+', p.name), p
-                  assert p.is_file() and os.access(p, os.X_OK), p
-                  binaries.add(str(p.relative_to(root)))
-          assert finished == [True], finished
-          assert len(binaries) == 1, binaries
-          (out / 'binary-path.txt').write_text(binaries.pop() + '\n')
-          PY
           binary="$(cat "$out/binary-path.txt")"
           test -x "$binary"
-          sha256sum "$binary" > "$out/binary-sha256.txt"
-          sha256sum -c "$out/binary-sha256.txt"
-          sha256sum -c "$out/engine-binary-sha256.txt"
-          sha256sum -c "$out/input-sha256.txt"
-          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/build-inventory.txt"
-          test -s "$out/build-inventory.txt"
-          du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
-      - name: Save reusable T350-B compiled UI checkpoint
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/ci
-          key: t350-b-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
-      - name: Mark successful UI build-only stage
+          ldd "$binary" > "$out/ldd.txt"
+          if grep -q 'not found' "$out/ldd.txt"; then cat "$out/ldd.txt"; exit 1; fi
+      - name: Run all four exact W23 UI tests under Xvfb without compilation
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t350-b"
-          sha256sum -c "$out/binary-sha256.txt"
-          sha256sum -c "$out/engine-binary-sha256.txt"
-          printf '%s\n' 'PASS: UI test binary built and checkpoint saved; four UI tests NOT RUN' > "$out/result.txt"
+          xvfb-run -a python3 - <<'PY'
+          import os, pathlib, subprocess, re, time, xml.etree.ElementTree as E
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't350-c'
+          binary = pathlib.Path((out / 'binary-path.txt').read_text().strip()).resolve()
+          cwd = pathlib.Path('crates/ui-egui').resolve()
+          names = (out / 'expected-ui.txt').read_text().splitlines()
+          assert len(names) == len(set(names)) == 4
+          listing = subprocess.run([str(binary), '--list', '--format', 'terse'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          (out / 'test-list.txt').write_bytes(listing.stdout)
+          assert listing.returncode == 0, listing.returncode
+          available = [line[:-6] for line in listing.stdout.decode('utf-8', 'replace').splitlines() if line.endswith(': test')]
+          selected = []
+          for name in names:
+              matches = [x for x in available if x.split('::')[-1] == name]
+              assert len(matches) == 1, (name, matches)
+              selected.extend(matches)
+          assert len(selected) == len(set(selected)) == 4
+          (out / 'selected.txt').write_text('\n'.join(selected) + '\n')
+          logs = out / 'cases'
+          logs.mkdir()
+          suite = E.Element('testsuite', name='solidcraft-ui-egui-w23')
+          failures = errors = 0
+          def xml_safe(s):
+              return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '\ufffd', s)
+          def save_junit():
+              suite.set('tests', str(len(suite.findall('testcase'))))
+              suite.set('failures', str(failures))
+              suite.set('errors', str(errors))
+              suite.set('skipped', '0')
+              tmp = out / 'junit.tmp'
+              E.ElementTree(suite).write(tmp, encoding='utf-8', xml_declaration=True)
+              tmp.replace(out / 'junit.xml')
+          with (out / 'case-results.tsv').open('w') as report, (out / 'test.log').open('w') as log:
+              report.write('index\tname\texit\tstatus\tseconds\n')
+              report.flush()
+              for i, name in enumerate(selected, 1):
+                  start = time.monotonic()
+                  path = logs / f'{i:02d}.log'
+                  rc = 'not-started'
+                  error = None
+                  print(f'[{i}/4] {name}', flush=True)
+                  try:
+                      with path.open('wb') as f:
+                          p = subprocess.run([str(binary), '--exact', name, '--nocapture', '--test-threads=1'], cwd=cwd, stdout=f, stderr=subprocess.STDOUT)
+                      rc = p.returncode
+                  except OSError as exc:
+                      error = str(exc)
+                      with path.open('ab') as f:
+                          f.write(error.encode('utf-8', 'replace'))
+                  elapsed = time.monotonic() - start
+                  raw = path.read_bytes().decode('utf-8', 'replace')
+                  ok = error is None and rc == 0 and len(re.findall(r'^test result: ok\. 1 passed; 0 failed; 0 ignored;', raw, re.M)) == 1
+                  case = E.SubElement(suite, 'testcase', name=name, time=f'{elapsed:.3f}')
+                  E.SubElement(case, 'system-out').text = xml_safe(raw)
+                  if error is not None:
+                      errors += 1
+                      status = 'ERROR'
+                      E.SubElement(case, 'error', message='test process could not run').text = xml_safe(error)
+                  elif not ok:
+                      failures += 1
+                      status = 'FAIL'
+                      E.SubElement(case, 'failure', message='nonpassing exact test').text = xml_safe(raw)
+                  else:
+                      status = 'PASS'
+                  report.write(f'{i}\t{name}\t{rc}\t{status}\t{elapsed:.3f}\n')
+                  report.flush()
+                  log.write(f'{name}\n{raw}\n')
+                  log.flush()
+                  save_junit()
+                  print(f'{status} ({elapsed:.1f}s, exit={rc})', flush=True)
+                  if not ok:
+                      print(raw[-4000:], flush=True)
+          passed = len(suite.findall('testcase')) - failures - errors
+          (out / 'test-result.txt').write_text(f'{passed}/4 passed; {failures} failed; {errors} errors\n')
+          assert len(suite.findall('testcase')) == 4 and passed == 4
+          PY
+      - name: Verify binary and source unchanged after execution
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t350-c"
+          sha256sum -c "$out/binary-sha256.txt" | tee "$out/binary-postcheck.txt"
+          sha256sum -c "$out/engine-binary-sha256.txt" | tee "$out/engine-binary-postcheck.txt"
+          sha256sum -c "$out/input-sha256.txt" | tee "$out/input-postcheck.txt"
+      - name: Mark full UI acceptance
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t350-c"
+          grep -Fx '4/4 passed; 0 failed; 0 errors' "$out/test-result.txt"
+          printf '%s\n' 'PASS: 4/4 W23 UI function tests; verified B binary unchanged' > "$out/result.txt"
       - name: Seal evidence
         if: always()
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t350-b"
+          out="$RUNNER_TEMP/t350-c"
           mkdir -p "$out"
           cd "$out"
           free -h > resources.txt
           df -h >> resources.txt
-          printf '%s\n' 'No UI function tests executed in T350-B.' > tests-not-run.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t350-b-results
-          path: ${{ runner.temp }}/t350-b
+          name: t350-c-results
+          path: ${{ runner.temp }}/t350-c
           if-no-files-found: error
           retention-days: 7
