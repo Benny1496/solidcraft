@@ -1,4 +1,4 @@
-name: SolidCraft T345-R1B-A - W23 UI build preparation
+name: SolidCraft T345-R1B-B - W23 UI test build
 on:
   push:
     branches: [tests/solidcraft-t345-r1a]
@@ -23,7 +23,7 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t345-r1b-a"
+          out="$RUNNER_TEMP/t345-r1b-b"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 0faae0132ba506dfa99f5e7f0f350d11e1fd82a5
           cp tests/fixtures/t345-r1a/ui-test.rs "$RUNNER_TEMP/ui-test.rs"
@@ -46,48 +46,70 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r1b-a.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t345-r1b-a.swap"
-            sudo mkswap "$RUNNER_TEMP/t345-r1b-a.swap"
-            sudo swapon "$RUNNER_TEMP/t345-r1b-a.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r1b-b.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t345-r1b-b.swap"
+            sudo mkswap "$RUNNER_TEMP/t345-r1b-b.swap"
+            sudo swapon "$RUNNER_TEMP/t345-r1b-b.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Restore engine checkpoint for shared dependencies
+      - name: Restore UI library checkpoint
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t345-r4b-test-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+          key: t345-r1b-ui-library-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
           fail-on-cache-miss: true
-      - name: Compile UI library checkpoint
+      - name: Verify prepared inputs
         run: |
           set -euo pipefail
-          cargo build --locked -p solidcraft-ui-egui --lib --profile ci 2>&1 | tee "$RUNNER_TEMP/t345-r1b-a/build.log"
-      - name: Save UI library checkpoint
+          echo '9a397cf781ed270c4795f7dcea18d8d8f83a92e920eb23a1da3c52d3aa18308b  Cargo.lock' | sha256sum -c -
+          echo "de7ad9a96c0cee03f37b95f463bcb8100eccadb50bdd57dbb9b469851da08f74  $RUNNER_TEMP/ui-test.rs" | sha256sum -c -
+          test -d target/ci/deps
+      - name: Compile UI test binary only
+        run: |
+          set -euo pipefail
+          cargo test --locked -p solidcraft-ui-egui --lib --profile ci --no-run 2>&1 | tee "$RUNNER_TEMP/t345-r1b-b/build.log"
+      - name: Record exact compiled executable
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t345-r1b-b"
+          python3 - <<'PY'
+          import pathlib, os, re, hashlib
+          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"t345-r1b-b"
+          paths=re.findall(r"Executable unittests src/lib\.rs \((target/ci/deps/solidcraft_ui_egui-[a-f0-9]+)\)",(out/"build.log").read_text())
+          assert len(paths)==1, paths
+          p=pathlib.Path(paths[0])
+          assert p.is_file() and os.access(p,os.X_OK)
+          with p.open("rb") as f:
+              digest=hashlib.file_digest(f,"sha256").hexdigest()
+          (out/"binary.sha256").write_text(digest+"  "+str(p)+"\n")
+          PY
+          sha256sum -c "$out/binary.sha256"
+      - name: Save UI test checkpoint
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t345-r1b-ui-library-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+          key: t345-r1b-ui-test-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
       - name: Record inputs
         run: |
-          sha256sum Cargo.lock "$RUNNER_TEMP/ui-test.rs" > "$RUNNER_TEMP/t345-r1b-a/input-sha256.txt"
-          printf '%s\n' 'workspace_redo_keeps_model_and_drawing_histories_separate' 'leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own' 'workspaces_keep_their_own_state_and_model_edits_mark_the_views' 'a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit' > "$RUNNER_TEMP/t345-r1b-a/expected-tests.txt"
+          sha256sum Cargo.lock "$RUNNER_TEMP/ui-test.rs" > "$RUNNER_TEMP/t345-r1b-b/input-sha256.txt"
+          printf '%s\n' 'workspace_redo_keeps_model_and_drawing_histories_separate' 'leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own' 'workspaces_keep_their_own_state_and_model_edits_mark_the_views' 'a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit' > "$RUNNER_TEMP/t345-r1b-b/expected-tests.txt"
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t345-r1b-a"
-          cd "$RUNNER_TEMP/t345-r1b-a"
+          mkdir -p "$RUNNER_TEMP/t345-r1b-b"
+          cd "$RUNNER_TEMP/t345-r1b-b"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t345-r1b-a-results
-          path: ${{ runner.temp }}/t345-r1b-a
+          name: t345-r1b-b-results
+          path: ${{ runner.temp }}/t345-r1b-b
