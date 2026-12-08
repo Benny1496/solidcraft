@@ -1,4 +1,4 @@
-name: SolidCraft T345-R4A - W23 build preparation
+name: SolidCraft T345-R4A-R1 - W23 build preparation
 on:
   push:
     branches: [tests/solidcraft-t345-r1a]
@@ -23,7 +23,7 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t345-r4a"
+          out="$RUNNER_TEMP/t345-r4a-r1"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 0faae0132ba506dfa99f5e7f0f350d11e1fd82a5
           cp tests/fixtures/t345-r1a/new-test.rs "$RUNNER_TEMP/new-test.rs"
@@ -39,10 +39,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r4a.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t345-r4a.swap"
-            sudo mkswap "$RUNNER_TEMP/t345-r4a.swap"
-            sudo swapon "$RUNNER_TEMP/t345-r4a.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r4a-r1.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t345-r4a-r1.swap"
+            sudo mkswap "$RUNNER_TEMP/t345-r4a-r1.swap"
+            sudo swapon "$RUNNER_TEMP/t345-r4a-r1.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
@@ -77,14 +77,20 @@ jobs:
           LIBRARY_HIT: ${{ steps.library.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t345-r4a"
+          out="$RUNNER_TEMP/t345-r4a-r1"
           printf 'full=%s\nlibrary=%s\n' "$FULL_HIT" "$LIBRARY_HIT" | tee "$out/cache-status.txt"
           rustc -Vv > "$out/rustc.txt"
           cargo -V > "$out/cargo.txt"
           sha256sum Cargo.lock "$RUNNER_TEMP/new-test.rs" > "$out/input-sha256.txt"
           test "$FULL_HIT" = true || test "$LIBRARY_HIT" = true
           test -d target/ci/deps
-          du -sh target/ci ~/.cargo/registry ~/.cargo/git > "$out/cache-size.txt"
+          test -d "$HOME/.cargo/registry"
+          du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
+          if [ -d "$HOME/.cargo/git" ]; then
+            du -sh "$HOME/.cargo/git" >> "$out/cache-size.txt"
+          else
+            printf '%s\n' 'Optional Cargo git cache absent' >> "$out/cache-size.txt"
+          fi
           find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/build-inventory.txt"
           test -s "$out/build-inventory.txt"
           cargo fetch --locked
@@ -100,12 +106,12 @@ jobs:
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t345-r4a"
-          cd "$RUNNER_TEMP/t345-r4a"
+          mkdir -p "$RUNNER_TEMP/t345-r4a-r1"
+          cd "$RUNNER_TEMP/t345-r4a-r1"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t345-r4a-results
-          path: ${{ runner.temp }}/t345-r4a
+          name: t345-r4a-r1-results
+          path: ${{ runner.temp }}/t345-r4a-r1
