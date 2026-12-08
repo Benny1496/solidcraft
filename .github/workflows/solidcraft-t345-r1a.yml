@@ -1,4 +1,4 @@
-name: SolidCraft T345-R1B-B - W23 UI test build
+name: SolidCraft T345-R1B-C - W23 UI function tests
 on:
   push:
     branches: [tests/solidcraft-t345-r1a]
@@ -23,7 +23,7 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t345-r1b-b"
+          out="$RUNNER_TEMP/t345-r1b-c"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 0faae0132ba506dfa99f5e7f0f350d11e1fd82a5
           cp tests/fixtures/t345-r1a/ui-test.rs "$RUNNER_TEMP/ui-test.rs"
@@ -46,70 +46,79 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r1b-b.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t345-r1b-b.swap"
-            sudo mkswap "$RUNNER_TEMP/t345-r1b-b.swap"
-            sudo swapon "$RUNNER_TEMP/t345-r1b-b.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r1b-c.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t345-r1b-c.swap"
+            sudo mkswap "$RUNNER_TEMP/t345-r1b-c.swap"
+            sudo swapon "$RUNNER_TEMP/t345-r1b-c.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Restore UI library checkpoint
+      - name: Restore compiled test checkpoint
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t345-r1b-ui-library-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+          key: t345-r1b-ui-test-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
           fail-on-cache-miss: true
-      - name: Verify prepared inputs
+      - name: Verify exact compiled binary and inputs
         run: |
           set -euo pipefail
           echo '9a397cf781ed270c4795f7dcea18d8d8f83a92e920eb23a1da3c52d3aa18308b  Cargo.lock' | sha256sum -c -
           echo "de7ad9a96c0cee03f37b95f463bcb8100eccadb50bdd57dbb9b469851da08f74  $RUNNER_TEMP/ui-test.rs" | sha256sum -c -
-          test -d target/ci/deps
-      - name: Compile UI test binary only
+          echo 'd4e26a39df3a3ba816dba0dc4bdfb69056a1ceb695d11d5ffab57f91c29b9a8a  target/ci/deps/solidcraft_ui_egui-c08925bc0be0b78b' | tee "$RUNNER_TEMP/t345-r1b-c/binary.sha256" | sha256sum -c -
+      - name: Run exact four tests directly without Cargo compilation
         run: |
           set -euo pipefail
-          cargo test --locked -p solidcraft-ui-egui --lib --profile ci --no-run 2>&1 | tee "$RUNNER_TEMP/t345-r1b-b/build.log"
-      - name: Record exact compiled executable
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/t345-r1b-b"
-          python3 - <<'PY'
-          import pathlib, os, re, hashlib
-          out=pathlib.Path(os.environ["RUNNER_TEMP"])/"t345-r1b-b"
-          paths=re.findall(r"Executable unittests src/lib\.rs \((target/ci/deps/solidcraft_ui_egui-[a-f0-9]+)\)",(out/"build.log").read_text())
-          assert len(paths)==1, paths
-          p=pathlib.Path(paths[0])
-          assert p.is_file() and os.access(p,os.X_OK)
-          with p.open("rb") as f:
-              digest=hashlib.file_digest(f,"sha256").hexdigest()
-          (out/"binary.sha256").write_text(digest+"  "+str(p)+"\n")
+          xvfb-run -a python3 - <<'PY'
+          import os, pathlib, subprocess, re, time, xml.etree.ElementTree as E
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t345-r1b-c"
+          binary = pathlib.Path("target/ci/deps/solidcraft_ui_egui-c08925bc0be0b78b").resolve()
+          names = ["workspace_redo_keeps_model_and_drawing_histories_separate","leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own","workspaces_keep_their_own_state_and_model_edits_mark_the_views","a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit"]
+          cwd = pathlib.Path("crates/ui-egui").resolve()
+          listing = subprocess.check_output([str(binary), "--list", "--format", "terse"], cwd=cwd, text=True)
+          (out / "test-list.txt").write_text(listing)
+          available = [line[:-6] for line in listing.splitlines() if line.endswith(": test")]
+          selected = []
+          for name in names:
+              matches = [x for x in available if x.split("::")[-1] == name]
+              assert len(matches) == 1, (name, matches)
+              selected.extend(matches)
+          (out / "selected.txt").write_text("\n".join(selected)+"\n")
+          suite = E.Element("testsuite", name="solidcraft-ui-egui", tests="4", errors="0", skipped="0")
+          failures = 0
+          with (out / "test.log").open("w") as log:
+              for name in selected:
+                  start = time.monotonic()
+                  p = subprocess.run([str(binary), "--exact", name, "--nocapture", "--test-threads=1"], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  case = E.SubElement(suite, "testcase", name=name, time=str(time.monotonic()-start))
+                  E.SubElement(case, "system-out").text = p.stdout
+                  ok = p.returncode == 0 and bool(re.search(r"test result: ok\. 1 passed; 0 failed; 0 ignored;", p.stdout))
+                  if not ok:
+                      failures += 1
+                      E.SubElement(case, "failure", message="nonpassing exact test").text = p.stdout
+                  print(name, "PASS" if ok else "FAIL", flush=True)
+                  log.write(name+"\n"+p.stdout+"\n")
+                  log.flush()
+          suite.set("failures", str(failures))
+          E.ElementTree(suite).write(out / "junit.xml", encoding="utf-8", xml_declaration=True)
+          assert len(suite.findall("testcase")) == 4 and failures == 0
+          (out / "result.txt").write_text("PASS: 4/4 W23 UI integration\n")
           PY
-          sha256sum -c "$out/binary.sha256"
-      - name: Save UI test checkpoint
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/ci
-          key: t345-r1b-ui-test-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
-      - name: Record inputs
-        run: |
-          sha256sum Cargo.lock "$RUNNER_TEMP/ui-test.rs" > "$RUNNER_TEMP/t345-r1b-b/input-sha256.txt"
-          printf '%s\n' 'workspace_redo_keeps_model_and_drawing_histories_separate' 'leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own' 'workspaces_keep_their_own_state_and_model_edits_mark_the_views' 'a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit' > "$RUNNER_TEMP/t345-r1b-b/expected-tests.txt"
+      - name: Verify binary unchanged
+        if: always()
+        run: sha256sum -c "$RUNNER_TEMP/t345-r1b-c/binary.sha256"
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t345-r1b-b"
-          cd "$RUNNER_TEMP/t345-r1b-b"
+          mkdir -p "$RUNNER_TEMP/t345-r1b-c"
+          cd "$RUNNER_TEMP/t345-r1b-c"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t345-r1b-b-results
-          path: ${{ runner.temp }}/t345-r1b-b
+          name: t345-r1b-c-results
+          path: ${{ runner.temp }}/t345-r1b-c
