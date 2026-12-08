@@ -1,4 +1,4 @@
-name: SolidCraft Test 349 - T349-B2 W23 plugin runtime build
+name: SolidCraft Test 349 - T349-B3 W23 engine test binary build
 on:
   push:
     branches:
@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  plugin_runtime:
+  engine_test_build:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -27,7 +27,7 @@ jobs:
       - name: Pin Main and verify test overlay
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b2"
+          out="$RUNNER_TEMP/t349-b3"
           overlay="$RUNNER_TEMP/t349-overlay"
           mkdir -p "$out" "$overlay"
           git rev-parse HEAD HEAD^{tree} > "$out/workflow-source.txt"
@@ -89,7 +89,7 @@ jobs:
           EOF
           python3 - <<'PY'
           import os, pathlib, re
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t349-b2"
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t349-b3"
           names = (out / "expected-engine.txt").read_text().splitlines()
           assert len(names) == len(set(names)) == 18
           found = {name: [] for name in names}
@@ -113,19 +113,19 @@ jobs:
           command -v zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t349-b2.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t349-b2.swap"
-            sudo mkswap "$RUNNER_TEMP/t349-b2.swap"
-            sudo swapon "$RUNNER_TEMP/t349-b2.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t349-b3.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t349-b3.swap"
+            sudo mkswap "$RUNNER_TEMP/t349-b3.swap"
+            sudo swapon "$RUNNER_TEMP/t349-b3.swap"
           fi
       - name: Verify identical source and overlay from T349-A
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b2"
+          out="$RUNNER_TEMP/t349-b3"
           echo 'bdadd3ff0bd9e3b97406bee024e7f52102ab0c7a7245e6db57d3c4cd2d599a86  test.patch' | (cd "$out" && sha256sum -c -)
           echo '41b4a7b8d21ab01de977444a02db999506e3536bf1953b3e0a2c429856f0335e  input-sha256.txt' | (cd "$out" && sha256sum -c -)
           sha256sum -c "$out/input-sha256.txt"
-      - name: Restore exact verified T349-B native dependency cache
+      - name: Restore exact verified T349-B2 plugin runtime cache
         id: restore
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -133,20 +133,22 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t349-b-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
+          key: t349-b2-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
           fail-on-cache-miss: true
-      - name: Verify restored checkpoint and compile plugin runtime
+      - name: Verify restored checkpoint and compile exact engine test binary
+        env:
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b2"
+          out="$RUNNER_TEMP/t349-b3"
           rustc -Vv > "$out/rustc.txt"
           cargo -V > "$out/cargo.txt"
-          printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
-          test "$(cat "$out/cache-hit.txt")" = true
+          printf '%s\n' "$CACHE_HIT" > "$out/cache-hit.txt"
+          test "$CACHE_HIT" = true
           test -d target/ci/deps
           test -d "$HOME/.cargo/registry"
           find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/restored-inventory.txt"
-          echo '009a76f90fbb619fa91a0fc0f79ced223011e49e74ad8539df8c5b3ae078115b  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
+          echo '772ab830d2ae4ddec0017916b469d2833eb4b1b67c18e2d76aadbcb566779b17  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
           set +e
           cargo fetch --locked 2>&1 | tee "$out/fetch.log"
           codes=("${PIPESTATUS[@]}")
@@ -154,41 +156,76 @@ jobs:
           printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/fetch.exit"
           if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
           set +e
-          cargo build --locked -p craft-plugin-wasm --lib --profile ci --features test-support 2>&1 | tee "$out/build.log"
+          cargo test --locked -p solidcraft-engine --lib --profile ci --no-run --message-format=json-render-diagnostics 2>&1 | tee "$out/build.log"
           codes=("${PIPESTATUS[@]}")
           set -e
           printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/build.exit"
           if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't349-b3'
+          root = pathlib.Path.cwd().resolve()
+          binaries = set()
+          finished = []
+          for line in (out / 'build.log').read_text().splitlines():
+              if not line.startswith('{'):
+                  continue
+              item = json.loads(line)
+              if item.get('reason') == 'build-finished':
+                  finished.append(item.get('success'))
+              if item.get('reason') != 'compiler-artifact':
+                  continue
+              target = item.get('target', {})
+              if (target.get('name') in ('solidcraft_engine', 'solidcraft-engine')
+                  and 'lib' in target.get('kind', [])
+                  and item.get('profile', {}).get('test') is True
+                  and item.get('executable')):
+                  p = pathlib.Path(item['executable']).resolve()
+                  assert p.parent == root / 'target/ci/deps', p
+                  assert re.fullmatch(r'solidcraft_engine-[0-9a-f]+', p.name), p
+                  assert p.is_file() and os.access(p, os.X_OK), p
+                  binaries.add(str(p.relative_to(root)))
+          assert finished == [True], finished
+          assert len(binaries) == 1, binaries
+          (out / 'binary-path.txt').write_text(binaries.pop() + '\n')
+          PY
+          binary="$(cat "$out/binary-path.txt")"
+          test -x "$binary"
+          sha256sum "$binary" > "$out/binary-sha256.txt"
+          sha256sum -c "$out/binary-sha256.txt"
           find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/build-inventory.txt"
           test -s "$out/build-inventory.txt"
           sha256sum -c "$out/input-sha256.txt"
           du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
-      - name: Save reusable T349-B2 checkpoint
+      - name: Save reusable T349-B3 compiled test checkpoint
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t349-b2-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
+          key: t349-b3-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
       - name: Mark successful build-only stage
         run: |
-          printf '%s\n' 'PASS: plugin runtime build and checkpoint; 18 engine tests NOT RUN' > "$RUNNER_TEMP/t349-b2/result.txt"
+          set -euo pipefail
+          out="$RUNNER_TEMP/t349-b3"
+          sha256sum -c "$out/binary-sha256.txt"
+          printf '%s\n' 'PASS: engine test binary built and checkpoint saved; 18 engine tests NOT RUN' > "$out/result.txt"
       - name: Seal evidence
         if: always()
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b2"
+          out="$RUNNER_TEMP/t349-b3"
           mkdir -p "$out"
           cd "$out"
           free -h > resources.txt
           df -h >> resources.txt
-          printf '%s\n' 'No engine function tests executed in T349-B2.' > tests-not-run.txt
+          printf '%s\n' 'No engine function tests executed in T349-B3.' > tests-not-run.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t349-b2-results
-          path: ${{ runner.temp }}/t349-b2
+          name: t349-b3-results
+          path: ${{ runner.temp }}/t349-b3
           if-no-files-found: error
           retention-days: 7
