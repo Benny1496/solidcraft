@@ -1,4 +1,4 @@
-name: SolidCraft Test 349 - T349-B W23 native dependency build
+name: SolidCraft Test 349 - T349-B2 W23 plugin runtime build
 on:
   push:
     branches:
@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  native_dependencies:
+  plugin_runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -27,7 +27,7 @@ jobs:
       - name: Pin Main and verify test overlay
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b"
+          out="$RUNNER_TEMP/t349-b2"
           overlay="$RUNNER_TEMP/t349-overlay"
           mkdir -p "$out" "$overlay"
           git rev-parse HEAD HEAD^{tree} > "$out/workflow-source.txt"
@@ -89,7 +89,7 @@ jobs:
           EOF
           python3 - <<'PY'
           import os, pathlib, re
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t349-b"
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t349-b2"
           names = (out / "expected-engine.txt").read_text().splitlines()
           assert len(names) == len(set(names)) == 18
           found = {name: [] for name in names}
@@ -101,26 +101,31 @@ jobs:
           (out / "inventory.txt").write_text("\n".join(f"{n}: {ps}" for n, ps in found.items()) + "\n")
           assert all(len(ps) == 1 for ps in found.values()), found
           PY
-      - name: Native build prerequisites
+      - name: Build-only prerequisites
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
+          # Runtime graphics packages are installed in the separate function test job.
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+          command -v cc
+          command -v zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t349-b.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t349-b.swap"
-            sudo mkswap "$RUNNER_TEMP/t349-b.swap"
-            sudo swapon "$RUNNER_TEMP/t349-b.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t349-b2.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t349-b2.swap"
+            sudo mkswap "$RUNNER_TEMP/t349-b2.swap"
+            sudo swapon "$RUNNER_TEMP/t349-b2.swap"
           fi
       - name: Verify identical source and overlay from T349-A
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b"
+          out="$RUNNER_TEMP/t349-b2"
           echo 'bdadd3ff0bd9e3b97406bee024e7f52102ab0c7a7245e6db57d3c4cd2d599a86  test.patch' | (cd "$out" && sha256sum -c -)
           echo '41b4a7b8d21ab01de977444a02db999506e3536bf1953b3e0a2c429856f0335e  input-sha256.txt' | (cd "$out" && sha256sum -c -)
           sha256sum -c "$out/input-sha256.txt"
-      - name: Restore exact verified T349-A foundation cache
+      - name: Restore exact verified T349-B native dependency cache
         id: restore
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
@@ -128,12 +133,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t349-a-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
+          key: t349-b-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
           fail-on-cache-miss: true
-      - name: Verify restored checkpoint and compile native dependency libraries
+      - name: Verify restored checkpoint and compile plugin runtime
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b"
+          out="$RUNNER_TEMP/t349-b2"
           rustc -Vv > "$out/rustc.txt"
           cargo -V > "$out/cargo.txt"
           printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
@@ -141,7 +146,7 @@ jobs:
           test -d target/ci/deps
           test -d "$HOME/.cargo/registry"
           find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/restored-inventory.txt"
-          echo '6efbbf08ccc55867c08e950907330d5314f6e5bf779f8958f00922c0ee132b8b  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
+          echo '009a76f90fbb619fa91a0fc0f79ced223011e49e74ad8539df8c5b3ae078115b  restored-inventory.txt' | (cd "$out" && sha256sum -c -)
           set +e
           cargo fetch --locked 2>&1 | tee "$out/fetch.log"
           codes=("${PIPESTATUS[@]}")
@@ -149,7 +154,7 @@ jobs:
           printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/fetch.exit"
           if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
           set +e
-          cargo build --locked -p solidcraft-doc -p solidcraft-io -p solidcraft-render --lib --profile ci --features solidcraft-io/cadir,solidcraft-io/dxf-legacy-baseline-tests,solidcraft-io/test-support,solidcraft-io/trust-unknown-source,solidcraft-render/test-support 2>&1 | tee "$out/build.log"
+          cargo build --locked -p craft-plugin-wasm --lib --profile ci --features test-support 2>&1 | tee "$out/build.log"
           codes=("${PIPESTATUS[@]}")
           set -e
           printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/build.exit"
@@ -158,32 +163,32 @@ jobs:
           test -s "$out/build-inventory.txt"
           sha256sum -c "$out/input-sha256.txt"
           du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
-      - name: Save reusable T349-B checkpoint
+      - name: Save reusable T349-B2 checkpoint
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target/ci
-          key: t349-b-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
+          key: t349-b2-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-edf97ea63daf0679f0402939dad125749667f8d875ca70731eafb1e6c4efcbb9
       - name: Mark successful build-only stage
         run: |
-          printf '%s\n' 'PASS: native dependency build and checkpoint; 18 engine tests NOT RUN' > "$RUNNER_TEMP/t349-b/result.txt"
+          printf '%s\n' 'PASS: plugin runtime build and checkpoint; 18 engine tests NOT RUN' > "$RUNNER_TEMP/t349-b2/result.txt"
       - name: Seal evidence
         if: always()
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t349-b"
+          out="$RUNNER_TEMP/t349-b2"
           mkdir -p "$out"
           cd "$out"
           free -h > resources.txt
           df -h >> resources.txt
-          printf '%s\n' 'No engine function tests executed in T349-B.' > tests-not-run.txt
+          printf '%s\n' 'No engine function tests executed in T349-B2.' > tests-not-run.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t349-b-results
-          path: ${{ runner.temp }}/t349-b
+          name: t349-b2-results
+          path: ${{ runner.temp }}/t349-b2
           if-no-files-found: error
           retention-days: 7
