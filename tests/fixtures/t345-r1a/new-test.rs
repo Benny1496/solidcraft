@@ -362,6 +362,9 @@ fn w23_repair_undo_redo_preserves_occurrence() {
 #[test]
 fn w23_repaired_dimension_survives_save_reopen_and_svg_export() {
     let (mut s, _) = crate::tests::w23_assembly_sheet();
+    // Keep the explicitly named design stable across the first Save As.
+    s.doc_mut().name = "W23 Repair Roundtrip".into();
+    s.user_named = true;
     let exec = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
     let occurrence = exec(&mut s, "component.create", json!({"name": "RepairCoupon"}))["occurrence"].clone();
     exec(&mut s, "solid.box", json!({"length": 80, "width": 40, "height": 30, "corner": [300, 0, 0], "body_name": "RepairCoupon", "operation": "new"}));
@@ -404,6 +407,8 @@ fn w23_repaired_dimension_survives_save_reopen_and_svg_export() {
     assert!(svg.contains("<svg"));
     let drawing_id = s.drawing("test").unwrap().id;
     let mut opened = crate::drawing_scene::tests::reopened(&mut s, drawing_id, "repair-roundtrip.solidcraft");
+    assert_eq!(s.doc.name, "W23 Repair Roundtrip");
+    assert_eq!(opened.doc.name, s.doc.name);
     let actual: Value = serde_json::from_str(&opened.drawing("test").unwrap().to_json().unwrap()).unwrap();
     assert_eq!(actual, record, "saved drawing must preserve every field and persist last_good");
     let read = exec(&mut opened, "drawing.dimension.inspect", json!({"dimension": id}));
