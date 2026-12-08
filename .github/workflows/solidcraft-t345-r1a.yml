@@ -1,4 +1,4 @@
-name: SolidCraft T345-R4C - W23 engine function tests
+name: SolidCraft T345-R1B-A - W23 UI build preparation
 on:
   push:
     branches: [tests/solidcraft-t345-r1a]
@@ -23,31 +23,38 @@ jobs:
       - name: Pin upstream and inventory
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t345-r4c"
+          out="$RUNNER_TEMP/t345-r1b-a"
           mkdir -p "$out"
           git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git 0faae0132ba506dfa99f5e7f0f350d11e1fd82a5
-          cp tests/fixtures/t345-r1a/new-test.rs "$RUNNER_TEMP/new-test.rs"
+          cp tests/fixtures/t345-r1a/ui-test.rs "$RUNNER_TEMP/ui-test.rs"
           git switch --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = 0faae0132ba506dfa99f5e7f0f350d11e1fd82a5
           git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
           git grep -n -E 'fn .*([Dd]efer|out_of_date|held_drawing|repair|assembly_sheet)' -- crates/engine/src crates/ui-egui/src > "$out/inventory.txt"
-          printf "\n#[test]\n" >> crates/engine/src/cmd/drawing_table_tests.rs
-          cat "$RUNNER_TEMP/new-test.rs" >> crates/engine/src/cmd/drawing_table_tests.rs
+          python3 - <<'PY'
+          import pathlib, os
+          p=pathlib.Path("crates/ui-egui/src/drawing_workspace.rs")
+          s=p.read_text()
+          assert s.endswith("}\n")
+          f=(pathlib.Path(os.environ["RUNNER_TEMP"])/"ui-test.rs").read_text()
+          assert "fn workspace_redo_keeps_model_and_drawing_histories_separate(" not in s
+          p.write_text(s[:-2]+"\n"+f+"\n}\n")
+          PY
           git diff --check
           git diff > "$out/test.patch"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
           rustup toolchain install 1.99.1 --profile minimal
           if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
-            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r4c.swap"
-            sudo chmod 600 "$RUNNER_TEMP/t345-r4c.swap"
-            sudo mkswap "$RUNNER_TEMP/t345-r4c.swap"
-            sudo swapon "$RUNNER_TEMP/t345-r4c.swap"
+            sudo fallocate -l 8G "$RUNNER_TEMP/t345-r1b-a.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t345-r1b-a.swap"
+            sudo mkswap "$RUNNER_TEMP/t345-r1b-a.swap"
+            sudo swapon "$RUNNER_TEMP/t345-r1b-a.swap"
           fi
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Restore compiled test checkpoint
+      - name: Restore engine checkpoint for shared dependencies
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: |
@@ -56,62 +63,31 @@ jobs:
             target/ci
           key: t345-r4b-test-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
           fail-on-cache-miss: true
-      - name: Verify exact compiled binary and inputs
+      - name: Compile UI library checkpoint
         run: |
           set -euo pipefail
-          echo '9a397cf781ed270c4795f7dcea18d8d8f83a92e920eb23a1da3c52d3aa18308b  Cargo.lock' | sha256sum -c -
-          echo "a77587cb3857df4c1d245f5d9004e11504d7a078de7defd74638389db45f20b2  $RUNNER_TEMP/new-test.rs" | sha256sum -c -
-          echo '4440935c1c096e10be41bbfb8cab9fd4af3b7a0bec7422fa97d4c7727959a289  target/ci/deps/solidcraft_engine-a8849e2e5d45a675' | tee "$RUNNER_TEMP/t345-r4c/binary.sha256" | sha256sum -c -
-      - name: Run exact sixteen tests directly without Cargo compilation
+          cargo build --locked -p solidcraft-ui-egui --lib --profile ci 2>&1 | tee "$RUNNER_TEMP/t345-r1b-a/build.log"
+      - name: Save UI library checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t345-r1b-ui-library-0faae013-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+      - name: Record inputs
         run: |
-          set -euo pipefail
-          xvfb-run -a python3 - <<'PY'
-          import os, pathlib, subprocess, re, time, xml.etree.ElementTree as E
-          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t345-r4c"
-          binary = pathlib.Path("target/ci/deps/solidcraft_engine-a8849e2e5d45a675").resolve()
-          names = ["the_assembly_sheets_parts_list_matches_the_hand_counts","the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening","a_purchased_screw_keeps_the_assembly_sheets_counts","a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level","balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay","balloons_on_the_assembly_sheet_read_their_holders_row","the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder","the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model","the_open_assembly_sheet_follows_a_deleted_holder","the_assembly_sheets_views_keep_what_they_show_through_the_model","w23_open_sheet_automatic_and_deferred_updates","w23_open_sheet_tables_balloons_and_dimensions","w23_repair_refuses_missing_occurrence_and_preserves_sheet","w23_repair_edge_inside_surviving_occurrence","w23_repair_undo_redo_preserves_occurrence","w23_repaired_dimension_survives_save_reopen_and_svg_export"]
-          cwd = pathlib.Path("crates/engine").resolve()
-          listing = subprocess.check_output([str(binary), "--list", "--format", "terse"], cwd=cwd, text=True)
-          (out / "test-list.txt").write_text(listing)
-          available = [line[:-6] for line in listing.splitlines() if line.endswith(": test")]
-          selected = []
-          for name in names:
-              matches = [x for x in available if x.split("::")[-1] == name]
-              assert len(matches) == 1, (name, matches)
-              selected.extend(matches)
-          (out / "selected.txt").write_text("\n".join(selected)+"\n")
-          suite = E.Element("testsuite", name="solidcraft-engine", tests="16", errors="0", skipped="0")
-          failures = 0
-          with (out / "test.log").open("w") as log:
-              for name in selected:
-                  start = time.monotonic()
-                  p = subprocess.run([str(binary), "--exact", name, "--nocapture", "--test-threads=1"], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                  case = E.SubElement(suite, "testcase", name=name, time=str(time.monotonic()-start))
-                  E.SubElement(case, "system-out").text = p.stdout
-                  ok = p.returncode == 0 and bool(re.search(r"test result: ok\. 1 passed; 0 failed; 0 ignored;", p.stdout))
-                  if not ok:
-                      failures += 1
-                      E.SubElement(case, "failure", message="nonpassing exact test").text = p.stdout
-                  print(name, "PASS" if ok else "FAIL", flush=True)
-                  log.write(name+"\n"+p.stdout+"\n")
-                  log.flush()
-          suite.set("failures", str(failures))
-          E.ElementTree(suite).write(out / "junit.xml", encoding="utf-8", xml_declaration=True)
-          assert len(suite.findall("testcase")) == 16 and failures == 0
-          (out / "result.txt").write_text("PASS: 16/16 W23 engine integration\n")
-          PY
-      - name: Verify binary unchanged
-        if: always()
-        run: sha256sum -c "$RUNNER_TEMP/t345-r4c/binary.sha256"
+          sha256sum Cargo.lock "$RUNNER_TEMP/ui-test.rs" > "$RUNNER_TEMP/t345-r1b-a/input-sha256.txt"
+          printf '%s\n' 'workspace_redo_keeps_model_and_drawing_histories_separate' 'leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own' 'workspaces_keep_their_own_state_and_model_edits_mark_the_views' 'a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit' > "$RUNNER_TEMP/t345-r1b-a/expected-tests.txt"
       - name: Seal evidence
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/t345-r4c"
-          cd "$RUNNER_TEMP/t345-r4c"
+          mkdir -p "$RUNNER_TEMP/t345-r1b-a"
+          cd "$RUNNER_TEMP/t345-r1b-a"
           free -h > resources.txt
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: t345-r4c-results
-          path: ${{ runner.temp }}/t345-r4c
+          name: t345-r1b-a-results
+          path: ${{ runner.temp }}/t345-r1b-a
