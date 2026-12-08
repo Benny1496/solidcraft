@@ -1,0 +1,178 @@
+name: SolidCraft Test 349 - T349-A W23 engine build foundation
+on:
+  push:
+    branches:
+      - tests/solidcraft-t349
+    paths:
+      - .github/workflows/solidcraft-t349.yml
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '8388608'
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      GALLIUM_DRIVER: llvmpipe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pin Main and verify test overlay
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t349-a"
+          overlay="$RUNNER_TEMP/t349-overlay"
+          mkdir -p "$out" "$overlay"
+          git rev-parse HEAD HEAD^{tree} > "$out/workflow-source.txt"
+          printf '%s\n' 71ddf127aeb58b7f72390490f07cfe823829e08d > "$out/fixture-source.txt"
+          cat > "$out/overlay.tsv" <<'EOF'
+          crates/engine/src/cmd/drawing_tests.rs b416c1dab5a27382c20b4ee4004809b5a1c8cf88 8a0d5e0d36dc9227e7b84e1f46877f3c67f298eb
+          crates/engine/src/cmd/drawing_table_tests.rs 5f785c372f171f8d50dfbfab065103fea1f24598 327c2fdd364441e87972160aab3ed6f26d446e61
+          crates/engine/src/cmd/drawing_dimension_tests.rs 633781248f791bc9bcdc64d4ac8273748fcb9cc9 209c11f7e41ce65e960fb5d5ca7a58774b114af7
+          crates/engine/src/tests.rs 0b3a7ec29cc0f80bb968e5f4d1832dca4fcd9c51 31f6c8e4f7d58b9fa386bfb6f04b455fc7b5aa9f
+          crates/ui-egui/src/drawing_workspace.rs 3b521b28cad0048d56b5ba580413871b021ead7d 3ba7df9f4076fb515c3c6d91e927b38bbaeaeaa6
+          EOF
+          while read -r p new old; do
+            test "$(git hash-object "$p")" = "$new"
+            mkdir -p "$overlay/$(dirname "$p")"
+            cp "$p" "$overlay/$p"
+          done < "$out/overlay.tsv"
+          git fetch --depth=1 --no-tags https://github.com/tangency-labs/solidcraft.git d2c8f5b6584f655f4d7fd27772fc22731ff593f9
+          git switch --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = d2c8f5b6584f655f4d7fd27772fc22731ff593f9
+          git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
+          while read -r p new old; do
+            test "$(git hash-object "$p")" = "$old"
+            cp "$overlay/$p" "$p"
+          done < "$out/overlay.tsv"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("crates/engine/src/cmd/drawing_dimension_tests.rs")
+          s = p.read_text()
+          old = "\n".join(["    let svg = exec(&mut s, \"drawing.export\", json!({\"sheet\": sheet}))[\"svg\"].as_str().unwrap().to_owned();","    assert!(svg.contains(\"<svg\"));","    let drawing_id = s.drawing(\"test\").unwrap().id;","    let mut opened = crate::drawing_scene::tests::reopened(&mut s, drawing_id, \"repair-roundtrip.solidcraft\");"])
+          new = "\n".join(["    let folder = crate::tests::Folder::new(\"w23-repair-roundtrip\");","    let path = folder.path(\"repair-roundtrip.solidcraft\");","    let drawing_id = s.drawing(\"test\").unwrap().id;","    exec(&mut s, \"file.save\", json!({\"path\": path}));","    let svg = exec(&mut s, \"drawing.export\", json!({\"sheet\": sheet}))[\"svg\"].as_str().unwrap().to_owned();","    assert!(svg.contains(\"<svg\"));","    let mut opened = Session::default();","    exec(&mut opened, \"doc.open\", json!({\"path\": path}));","    exec(&mut opened, \"drawing.open\", json!({\"drawing\": ids::encode(drawing_id)}));"])
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
+          git diff --check
+          git diff --name-only | sort > "$out/changed-files.txt"
+          cut -d' ' -f1 "$out/overlay.tsv" | sort | diff - "$out/changed-files.txt"
+          git diff > "$out/test.patch"
+          while read -r p new old; do sha256sum "$p"; done < "$out/overlay.tsv" > "$out/input-sha256.txt"
+          sha256sum Cargo.lock rust-toolchain.toml .config/nextest.toml >> "$out/input-sha256.txt"
+          cat > "$out/expected-engine.txt" <<'EOF'
+          the_assembly_sheets_parts_list_matches_the_hand_counts
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening
+          a_purchased_screw_keeps_the_assembly_sheets_counts
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay
+          balloons_on_the_assembly_sheet_read_their_holders_row
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model
+          the_open_assembly_sheet_follows_a_deleted_holder
+          the_assembly_sheets_views_keep_what_they_show_through_the_model
+          w23_open_sheet_automatic_and_deferred_updates
+          w23_open_sheet_tables_balloons_and_dimensions
+          w23_repair_refuses_missing_occurrence_and_preserves_sheet
+          w23_repair_edge_inside_surviving_occurrence
+          w23_repair_undo_redo_preserves_occurrence
+          w23_repaired_dimension_survives_save_reopen_and_svg_export
+          w23_svg_comparison_accepts_ids_and_independent_order
+          w23_svg_comparison_rejects_drawing_changes
+          EOF
+          python3 - <<'PY'
+          import os, pathlib, re
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "t349-a"
+          names = (out / "expected-engine.txt").read_text().splitlines()
+          assert len(names) == len(set(names)) == 18
+          found = {name: [] for name in names}
+          for p in pathlib.Path("crates/engine/src").rglob("*.rs"):
+              s = p.read_text()
+              for name in names:
+                  if re.search(r"\bfn\s+" + re.escape(name) + r"\s*\(", s):
+                      found[name].append(str(p))
+          (out / "inventory.txt").write_text("\n".join(f"{n}: {ps}" for n, ps in found.items()) + "\n")
+          assert all(len(ps) == 1 for ps in found.values()), found
+          PY
+      - name: Native build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd
+          rustup toolchain install 1.99.1 --profile minimal
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t349-a.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t349-a.swap"
+            sudo mkswap "$RUNNER_TEMP/t349-a.swap"
+            sudo swapon "$RUNNER_TEMP/t349-a.swap"
+          fi
+      - name: Restore dependency and foundation checkpoint
+        id: restore
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t349-a-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+      - name: Fetch and compile only geometry and kernel foundations
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t349-a"
+          rustc -Vv > "$out/rustc.txt"
+          cargo -V > "$out/cargo.txt"
+          printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
+          set +e
+          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/fetch.exit"
+          if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
+          set +e
+          cargo build --locked -p solidcraft-geom -p solidcraft-kernel-solidcore --lib --profile ci 2>&1 | tee "$out/build.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/build.exit"
+          if [ "${codes[0]}" != 0 ] || [ "${codes[1]}" != 0 ]; then exit 1; fi
+          test -d target/ci/deps
+          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/build-inventory.txt"
+          test -s "$out/build-inventory.txt"
+          sha256sum -c "$out/input-sha256.txt"
+          du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
+      - name: Save reusable foundation checkpoint
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t349-a-ubuntu24-x64-rust1.99.1-d2c8f5b6-71ddf127-savefirst-v1-${{ hashFiles('Cargo.lock', '.config/nextest.toml', 'rust-toolchain.toml') }}
+      - name: Mark successful build-only stage
+        run: |
+          printf '%s\n' 'PASS: foundation build and checkpoint; 18 engine tests NOT RUN' > "$RUNNER_TEMP/t349-a/result.txt"
+      - name: Seal evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t349-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > resources.txt
+          df -h >> resources.txt
+          printf '%s\n' 'No engine function tests executed in T349-A.' > tests-not-run.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: t349-a-results
+          path: ${{ runner.temp }}/t349-a
+          if-no-files-found: error
+          retention-days: 7
