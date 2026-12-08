@@ -5386,5 +5386,144 @@ fn w23_repaired_dimension_survives_save_reopen_and_svg_export() {
     assert_eq!(read["status"], "ok");
     assert_eq!(read["value"], json!(80.0));
     assert_eq!(read["record"], saved_dimension);
-    assert_eq!(exec(&mut opened, "drawing.export", json!({"sheet": sheet}))["svg"], json!(svg));
+    let exported = exec(&mut opened, "drawing.export", json!({"sheet": sheet}));
+    assert!(w23_same_svg(&svg, exported["svg"].as_str().unwrap()), "drawing changed after reopening");
+}
+
+#[derive(Clone, Debug)]
+struct W23SvgNode {
+    tag: String,
+    attrs: std::collections::BTreeMap<String, String>,
+    children: Vec<W23SvgNode>,
+    text: String,
+}
+
+// The drawing exporter emits static SVG, with lettering represented by paths.
+// Keep every attribute except IDs; resolve local references by their target
+// content. Reject unsupported dynamic/CSS constructs rather than ignore them.
+fn w23_svg_tree(svg: &str) -> W23SvgNode {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(svg);
+    let mut stack = Vec::<W23SvgNode>::new();
+    let mut root = None;
+    loop {
+        let event = reader.read_event().unwrap();
+        match event {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let tag = std::str::from_utf8(e.name().as_ref()).unwrap().to_owned();
+                assert!(!matches!(tag.as_str(), "style" | "script" | "text" | "tspan" | "foreignObject" | "animate" | "set"), "unsupported SVG element {tag}");
+                let attrs = e.attributes().map(|a| {
+                    let a = a.unwrap();
+                    (std::str::from_utf8(a.key.as_ref()).unwrap().to_owned(),
+                     std::str::from_utf8(a.value.as_ref()).unwrap().to_owned())
+                }).collect();
+                stack.push(W23SvgNode { tag, attrs, children: Vec::new(), text: String::new() });
+                if matches!(event, Event::Start(_)) { continue; }
+            }
+            Event::End(_) => {}
+            Event::Text(e) => {
+                let text = std::str::from_utf8(e.as_ref()).unwrap();
+                if !text.trim().is_empty() {
+                    stack.last_mut().unwrap().text.push_str(text);
+                }
+                continue;
+            }
+            Event::Decl(_) | Event::Comment(_) => continue,
+            Event::Eof => break,
+            other => panic!("unsupported SVG event {other:?}"),
+        }
+        let node = stack.pop().unwrap();
+        if let Some(parent) = stack.last_mut() {
+            parent.children.push(node);
+        } else {
+            assert!(root.replace(node).is_none());
+        }
+    }
+    assert!(stack.is_empty());
+    let root = root.unwrap();
+    assert_eq!(root.tag, "svg");
+    root
+}
+
+fn w23_svg_signature(root: &W23SvgNode) -> String {
+    use std::collections::BTreeMap;
+    fn collect<'a>(node: &'a W23SvgNode, ids: &mut BTreeMap<String, &'a W23SvgNode>) {
+        if let Some(id) = node.attrs.get("id") {
+            assert!(ids.insert(id.clone(), node).is_none(), "duplicate SVG ID");
+        }
+        for child in &node.children { collect(child, ids); }
+    }
+    fn signature(node: &W23SvgNode, ids: &BTreeMap<String, &W23SvgNode>, active: &mut Vec<String>) -> String {
+        let resolve = |id: &str, active: &mut Vec<String>| {
+            assert!(!active.iter().any(|x| x == id), "cyclic SVG reference");
+            active.push(id.to_owned());
+            let target = signature(ids.get(id).expect("missing SVG reference"), ids, active);
+            active.pop();
+            target
+        };
+        let attrs: Vec<_> = node.attrs.iter().filter(|(k, _)| k.as_str() != "id").map(|(k, v)| {
+            let value = if matches!(k.as_str(), "href" | "xlink:href") && v.starts_with('#') {
+                resolve(&v[1..], active)
+            } else {
+                let mut rest = v.as_str();
+                let mut out = String::new();
+                while let Some(at) = rest.find("url(#") {
+                    out.push_str(&rest[..at]);
+                    let tail = &rest[at + 5..];
+                    let end = tail.find(')').expect("unterminated SVG reference");
+                    out.push_str(&format!("url({})", resolve(&tail[..end], active)));
+                    rest = &tail[end + 1..];
+                }
+                out.push_str(rest);
+                out
+            };
+            (k, value)
+        }).collect();
+        let mut children: Vec<_> = node.children.iter().map(|c| signature(c, ids, active)).collect();
+        if matches!(node.tag.as_str(), "svg" | "g" | "defs") { children.sort(); }
+        serde_json::to_string(&(&node.tag, attrs, &node.text, children)).unwrap()
+    }
+    let mut ids = BTreeMap::new();
+    collect(root, &mut ids);
+    signature(root, &ids, &mut Vec::new())
+}
+
+// Structural equality catches even subpixel geometry changes. Rendering also
+// checks paint order, which must not be discarded by the structural comparison.
+fn w23_svg_render(svg: &str, scale: f32) -> (u32, u32, Vec<u8>) {
+    let mut options = resvg::usvg::Options::default();
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = resvg::usvg::Tree::from_data(svg.as_bytes(), &options).unwrap();
+    let size = tree.size();
+    let width = (size.width() * scale).ceil() as u32;
+    let height = (size.height() * scale).ceil() as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).unwrap();
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    (width, height, pixmap.data().to_vec())
+}
+
+fn w23_same_svg(a: &str, b: &str) -> bool {
+    w23_svg_signature(&w23_svg_tree(a)) == w23_svg_signature(&w23_svg_tree(b))
+        && [1.0, 2.0].into_iter().all(|scale| w23_svg_render(a, scale) == w23_svg_render(b, scale))
+}
+
+#[test]
+fn w23_svg_comparison_accepts_ids_and_independent_order() {
+    let a = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><path id="a" d="M0 0H5V5H0Z"/><path id="b" d="M0 0H2V2H0Z"/></defs><use href="#a" x="2"/><use href="#b" x="20"/></svg>"##;
+    let b = r##"<svg height="40" width="40" xmlns="http://www.w3.org/2000/svg"><defs><path id="y" d="M0 0H2V2H0Z"/><path d="M0 0H5V5H0Z" id="x"/></defs><use x="20" href="#y"/><use x="2" href="#x"/></svg>"##;
+    assert!(w23_same_svg(a, b));
+}
+
+#[test]
+fn w23_svg_comparison_rejects_drawing_changes() {
+    let a = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M0 0H20V20H0Z" fill="red"/><path d="M5 5H25V25H5Z" fill="blue"/></svg>"##;
+    for changed in [
+        a.replace("H20", "H21"),
+        a.replace("M5 5", "M6 5"),
+        a.replace("blue", "green"),
+        a.replace(r#"<path d="M5 5H25V25H5Z" fill="blue"/>"#, ""),
+        a.replace(r#"<path d="M0 0H20V20H0Z" fill="red"/><path d="M5 5H25V25H5Z" fill="blue"/>"#, r#"<path d="M5 5H25V25H5Z" fill="blue"/><path d="M0 0H20V20H0Z" fill="red"/>"#),
+    ] {
+        assert!(!w23_same_svg(a, &changed), "{changed}");
+    }
 }
