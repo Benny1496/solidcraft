@@ -1,0 +1,299 @@
+name: SolidCraft T351-D1 - UI graphics library build
+on:
+  push:
+    branches:
+      - tests/solidcraft-t351-b1
+    paths:
+      - .github/workflows/solidcraft-t351-d1.yml
+permissions:
+  contents: read
+jobs:
+  ui_graphics_build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '8388608'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pin Main and apply verified test-only drafts
+        id: prepare
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          mkdir -p "$out" "$out/drafts" "$out/checks"
+          pin=9d9bd859f1bf06067888213a11f5f7bd7320071e
+          git rev-parse HEAD > "$out/workflow-source.txt"
+          cat > "$out/overlay.tsv" <<'ROWS'
+          crates/engine/src/cmd/drawing_tests.rs T351-A-R1_drawing_tests_DRAFT.rs c6f9eee5533c10f843170f568c92c2e8be886589 19a7c3d1283bd66cdf28860d69e32075dc45d0d3ae0f966f3963c62436f1ec91
+          crates/engine/src/cmd/drawing_dimension_tests.rs T351-A-R1_drawing_dimension_tests_DRAFT.rs d6786624bb1155b820b3d13bf6c701f07468c9f7 5547a1af76eb0174f6410e7e8f66c5ffaedf5e39fc63c6cc3b52447143e2a94a
+          crates/engine/src/cmd/drawing_table_tests.rs T351-A-R1_drawing_table_tests_DRAFT.rs 2103623840ab72b7571490a162479c2248e39b73 238f56c0aeba58eacb80803116b9ded46bd46f36e552cf52617c46e990dfb218
+          crates/engine/src/tests.rs T351-B1_engine_tests_DRAFT.rs 83d088367bdade56f393857a3729eff271c737d0 57e19c1c7d5e107c9197be9f4444bf290ab3cce188f710d66b2a2e0aced8b32c
+          crates/ui-egui/src/drawing_workspace.rs T351-A-R1_drawing_workspace_REBASE_DRAFT.rs b82c8ba2fb2a8c5683f78dbe44a66f191003a5c5 955f74f272fa32521be4f8fb0e4e70b7965a922d3e9d0ed5ba2c7db92a04ae6b
+          ROWS
+          while read -r path fixture old sha; do
+            cp "tests/fixtures/t351-b1/$fixture" "$out/drafts/$fixture"
+            printf '%s  %s\n' "$sha" "$out/drafts/$fixture" | sha256sum -c -
+          done < "$out/overlay.tsv"
+          git fetch --depth=2 --no-tags https://github.com/tangency-labs/solidcraft.git "$pin"
+          git switch --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$pin"
+          git update-ref refs/remotes/origin/main "$pin"
+          git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
+          test "$(git hash-object .github/workflows/ci.yml)" = b238f2df9600f03451089750273507bda913abde
+          test "$(git hash-object Cargo.lock)" = 65649b7a765b46c1d9c5fd12d561dcf30d5cbbb6
+          test "$(git hash-object Cargo.toml)" = ac725ca33b1ffc38d7211783d92a7491fb16ad15
+          test "$(git hash-object rust-toolchain.toml)" = 11983125a16416ca95bec2898d33cf65a94fe42c
+          test "$(git hash-object .config/nextest.toml)" = f5234a606688315d39e7d7b806abe3f7eb65ccb9
+          test "$(git hash-object crates/engine/Cargo.toml)" = 1f869ef5b37a949cc8ad099ef8facc4720b28743
+          test "$(git hash-object crates/ui-egui/Cargo.toml)" = 2ccade1744bef0e749b67b73c1b8cbc273c79b39
+          while read -r path fixture old sha; do
+            test "$(git hash-object "$path")" = "$old"
+            cp "$out/drafts/$fixture" "$path"
+            printf '%s  %s\n' "$sha" "$path" | sha256sum -c -
+            git add -- "$path"
+          done < "$out/overlay.tsv"
+          git diff --cached --check
+          cut -d' ' -f1 "$out/overlay.tsv" | sort > "$out/expected-paths.txt"
+          git diff --cached --name-only | sort > "$out/changed-files.txt"
+          diff -u "$out/expected-paths.txt" "$out/changed-files.txt"
+          git diff --cached > "$out/test.patch"
+          git -c user.name='SolidCraft isolated test' -c user.email='test@invalid.example' -c commit.gpgsign=false commit -m 'test: W23 isolated validation snapshot'
+          test "$(git rev-parse HEAD^)" = "$pin"
+          test "$(git merge-base HEAD refs/remotes/origin/main)" = "$pin"
+          git rev-parse HEAD HEAD^{tree} > "$out/candidate.txt"
+          git diff --check HEAD^ HEAD
+          git diff --name-only HEAD^ HEAD | sort | diff -u "$out/expected-paths.txt" -
+          while read -r path fixture old sha; do sha256sum "$path"; done < "$out/overlay.tsv" > "$out/input-sha256.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml .config/nextest.toml crates/engine/Cargo.toml crates/ui-egui/Cargo.toml >> "$out/input-sha256.txt"
+          cat > "$out/expected-tests.txt" <<'NAMES'
+          the_assembly_sheets_parts_list_matches_the_hand_counts  crates/engine/src/cmd/bom_tests.rs
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening  crates/engine/src/cmd/bom_tests.rs
+          a_purchased_screw_keeps_the_assembly_sheets_counts  crates/engine/src/cmd/bom_tests.rs
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level  crates/engine/src/cmd/bom_tests.rs
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay  crates/engine/src/cmd/drawing_balloon_tests.rs
+          balloons_on_the_assembly_sheet_read_their_holders_row  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model  crates/engine/src/cmd/drawing_table_tests.rs
+          the_open_assembly_sheet_follows_a_deleted_holder  crates/engine/src/cmd/drawing_table_tests.rs
+          the_assembly_sheets_views_keep_what_they_show_through_the_model  crates/engine/src/cmd/drawing_view_tests.rs
+          w23_open_sheet_automatic_and_deferred_updates  crates/engine/src/cmd/drawing_tests.rs
+          w23_open_sheet_tables_balloons_and_dimensions  crates/engine/src/cmd/drawing_table_tests.rs
+          w23_repair_refuses_missing_occurrence_and_preserves_sheet  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_edge_inside_surviving_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_undo_redo_preserves_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repaired_dimension_survives_save_reopen_and_svg_export  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_accepts_ids_and_independent_order  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_rejects_drawing_changes  crates/engine/src/cmd/drawing_dimension_tests.rs
+          workspace_redo_keeps_model_and_drawing_histories_separate  crates/ui-egui/src/drawing_workspace.rs
+          leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own  crates/ui-egui/src/drawing_workspace.rs
+          workspaces_keep_their_own_state_and_model_edits_mark_the_views  crates/ui-egui/src/drawing_workspace.rs
+          a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit  crates/ui-egui/src/drawing_workspace.rs
+          NAMES
+          python3 - <<'PY'
+          import os, pathlib, re
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-d1'
+          rows = [line.split() for line in (out / 'expected-tests.txt').read_text().splitlines()]
+          expected = dict(rows)
+          assert len(rows) == len(expected) == 22
+          found = {n: [] for n in expected}
+          for root in ('crates/engine/src', 'crates/engine/tests', 'crates/ui-egui/src', 'crates/ui-egui/tests'):
+              for path in pathlib.Path(root).rglob('*.rs'):
+                  source = path.read_text()
+                  for name in expected:
+                      for _ in re.finditer(r'\bfn\s+' + re.escape(name) + r'\s*\(', source):
+                          found[name].append(str(path))
+          (out / 'test-inventory.txt').write_text('\n'.join(f'{n}: {p}' for n, p in found.items()) + '\n')
+          assert all(p == [expected[n]] for n, p in found.items()), found
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' 'PASS: five test-only files, pinned Main, 22 unique names' > "$out/integration.txt"
+      - name: Install pinned Rust and rustfmt
+        id: toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+          rustc -Vv > "$RUNNER_TEMP/t351-d1/rustc.txt"
+          cargo -V > "$RUNNER_TEMP/t351-d1/cargo.txt"
+          rustfmt --version > "$RUNNER_TEMP/t351-d1/rustfmt.txt"
+          node --version > "$RUNNER_TEMP/t351-d1/node.txt"
+      - name: Check formatting on fixed Main
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          set +e
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/format.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+      - name: Check native build resources
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          free -h > "$out/pre-build-resources.txt"
+          df -h >> "$out/pre-build-resources.txt"
+          command -v cc
+          command -v c++
+          command -v pkg-config
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t351-d1.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t351-d1.swap"
+            sudo mkswap "$RUNNER_TEMP/t351-d1.swap"
+            sudo swapon "$RUNNER_TEMP/t351-d1.swap"
+          fi
+      - name: Verify pinned UI library manifests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          test "$(git hash-object crates/window-gpu/Cargo.toml)" = 79e30377a56bcc21c6303ffeb2918c97062e17b4
+          test "$(git hash-object crates/viewport-gpu/Cargo.toml)" = 973f3bef3ae972ff3b4d530a130e889f1c5b9e77
+          test "$(git hash-object crates/ui-kit/Cargo.toml)" = 3122635968fce5e2be0783fffacbd12558290c92
+          sha256sum crates/window-gpu/Cargo.toml crates/viewport-gpu/Cargo.toml crates/ui-kit/Cargo.toml > "$out/ui-manifest-sha256.txt"
+      - name: Verify identical B5 candidate and inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          test "$(git rev-parse HEAD^{tree})" = d4bda3e27abb7768385ecb16011932d959de55b6
+          (cd "$out" && printf '%s\n' 'f7663e8c8c86b3a7b68131872dea1954f86017cd38f75d28379a0dd76b94d476  test.patch' '779d193f393c3da156e830b18844957b17c93254164de39de98080dbe42e6ccd  input-sha256.txt' '867890e1d943a3ad070e8b4fc0df358e55706ba6c4f96727693fcbbc85bc3d62  expected-tests.txt' '012f25756accdcc4302a4d2b8ed86ea89ae5175d056e366b27614e8f75f7d026  source.txt' | sha256sum -c -) 2>&1 | tee "$out/b5-identity-check.txt"
+          sha256sum -c "$out/input-sha256.txt"
+      - name: Restore exact B5 engine test checkpoint
+        id: restore
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t351-b5-ubuntu24-x64-rust1.99.1-9d9bd859-57e19c1c7d5e107c-v1-623babe370632f3940fb783bbcfe27a40c4f71696e0389138ef9707b98c3d346
+          fail-on-cache-miss: true
+      - name: Verify B5 inventory and exact engine test binary before compilation
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
+          test "$(cat "$out/cache-hit.txt")" = true
+          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/restored-inventory.txt"
+          test "$(wc -l < "$out/restored-inventory.txt")" = 2059
+          (cd "$out" && printf '%s\n' 'e971f69c3708a9621a4e6f862ad9a939e7159a2184cf07b19541f93a76a47252  restored-inventory.txt' | sha256sum -c -) 2>&1 | tee "$out/restore-check.txt"
+          printf '%s\n' 'target/ci/deps/solidcraft_engine-c0890620ec977ce4' > "$out/binary-path.txt"
+          printf '%s\n' '1d4ac6562471ecbece19fba0b6e62c42ad8fbc1d65e8c61b812133d4967d101d  target/ci/deps/solidcraft_engine-c0890620ec977ce4' > "$out/binary-sha256.txt"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/binary-precheck.txt"
+          binary="$(cat "$out/binary-path.txt")"
+          test -x "$binary"
+          test "$(stat -c %s "$binary")" = 1296203144
+      - name: Fetch locked dependencies
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
+          set +e
+          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/fetch.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+      - name: Compile UI graphics and window libraries only
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          fifo="$RUNNER_TEMP/t351-d1-build-stderr.fifo"
+          mkfifo "$fifo"
+          tee "$out/build.log" < "$fifo" >&2 &
+          stderr_pid=$!
+          set +e
+          cargo build --locked -p solidcraft-window-gpu -p solidcraft-viewport-gpu -p solidcraft-ui-kit --lib --profile ci --features solidcraft-ui-kit/test-support,egui/lock_nesting_report -v --message-format=json-render-diagnostics 2> "$fifo" | tee "$out/build.jsonl"
+          codes=("${PIPESTATUS[@]}")
+          wait "$stderr_pid"
+          stderr_code=$?
+          set -e
+          rm -f "$fifo"
+          printf 'cargo=%s\ntee=%s\nstderr_tee=%s\n' "${codes[0]}" "${codes[1]}" "$stderr_code" > "$out/build.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+          test "$stderr_code" = 0
+          test -d target/ci/deps
+          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/build-inventory.txt"
+          test -s "$out/build-inventory.txt"
+          sha256sum -c "$out/input-sha256.txt"
+          du -sh target/ci "$HOME/.cargo/registry" > "$out/cache-size.txt"
+      - name: Verify actual UI graphics library artifacts
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-d1'
+          root = pathlib.Path.cwd().resolve()
+          rows = [json.loads(line) for line in (out / 'build.jsonl').read_text().splitlines() if line.strip()]
+          finished = [r for r in rows if r.get('reason') == 'build-finished']
+          assert len(finished) == 1 and finished[0].get('success') is True, finished
+          artifacts = []
+          hashes = []
+          for package in ('window-gpu', 'viewport-gpu', 'ui-kit'):
+              manifest = root / 'crates' / package / 'Cargo.toml'
+              name = 'solidcraft_' + package.replace('-', '_')
+              matches = [r for r in rows if r.get('reason') == 'compiler-artifact' and pathlib.Path(r.get('manifest_path', '')).resolve() == manifest and r['target']['name'].replace('-', '_') == name and 'lib' in r['target']['kind'] and r['profile']['test'] is False]
+              assert len(matches) == 1, (package, len(matches))
+              artifact = matches[0]
+              assert artifact.get('executable') is None, artifact
+              if package == 'ui-kit':
+                  assert 'test-support' in artifact['features'], artifact['features']
+              libs = [pathlib.Path(f).resolve() for f in artifact['filenames'] if f.endswith('.rlib')]
+              assert len(libs) == 1 and libs[0].is_file() and libs[0].stat().st_size > 0 and libs[0].is_relative_to(root / 'target/ci'), (package, libs)
+              with libs[0].open('rb') as f:
+                  digest = hashlib.file_digest(f, 'sha256').hexdigest()
+              hashes.append(f'{digest}  {libs[0].relative_to(root)}')
+              artifacts.append(artifact)
+          assert len(artifacts) == 3 and len(set(hashes)) == 3
+          (out / 'ui-libraries.json').write_text(json.dumps(artifacts, indent=2) + '\n')
+          (out / 'ui-libraries-sha256.txt').write_text('\n'.join(hashes) + '\n')
+          PY
+          sha256sum -c "$out/ui-libraries-sha256.txt" 2>&1 | tee "$out/ui-libraries-check.txt"
+      - name: Verify final source and accepted engine binary integrity
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          sha256sum -c "$out/input-sha256.txt" 2>&1 | tee "$out/final-source-check.txt"
+          sha256sum -c "$out/ui-manifest-sha256.txt" 2>&1 | tee "$out/ui-manifest-postcheck.txt"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/binary-postcheck.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = d4bda3e27abb7768385ecb16011932d959de55b6
+      - name: Save reusable D1 UI graphics checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t351-d1-ubuntu24-x64-rust1.99.1-9d9bd859-57e19c1c7d5e107c-v1-623babe370632f3940fb783bbcfe27a40c4f71696e0389138ef9707b98c3d346
+      - name: Mark successful build-only stage
+        run: |
+          printf '%s\n' 'PASS: three UI graphics libraries built and checkpoint saved; no function tests run' > "$RUNNER_TEMP/t351-d1/result.txt"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-d1"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > resources.txt
+          df -h >> resources.txt
+          printf '%s\n' 'No engine or UI function tests executed in T351-D1.' > tests-not-run.txt
+          find . -type f ! -name SHA256SUMS ! -path './drafts/*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          rm -rf "$out/drafts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled()
+        with:
+          name: t351-d1-results
+          path: ${{ runner.temp }}/t351-d1
+          if-no-files-found: error
+          retention-days: 7
