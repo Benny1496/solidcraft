@@ -766,13 +766,6 @@ fn a_new_parts_list_shows_hardware_and_an_old_one_does_not() {
     assert!(!list.hardware && !saved.contains("press_in_hardware"));
 }
 
-/// Use the same first-level parts list layout as the on-sheet AS-03 recipe.
-
-
-/// Check the fixture's hand-counted fields and the actual words placed in their cells.
-/// The W23 parts list explicitly prints its part-number column.
-
-
 /// The two balloons and revision tag are on the very sheet being exported.
 fn w23_assert_assembly_annotations(s: &Session, balloons: &[u64; 2], tag: u64) {
     use solidcraft_geom::paper::{Item, ObjectKind};
@@ -1033,98 +1026,167 @@ fn the_open_assembly_sheet_follows_a_deleted_holder() {
     assert_eq!(inspect(&mut s, &balloons[1])["record"], before, "the lost balloon keeps its original reference");
 }
 
-
 #[test]
 fn w23_open_sheet_tables_balloons_and_dimensions() {
     for deferred in [false, true] {
-    let (mut s, named) = crate::tests::w23_assembly_sheet();
-    let first = named["first_holder"];
-    let second = named["second_holder"];
-    let block = named["block"];
-    let exec = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
-    exec(&mut s, "assembly.bom.renumber", json!({"levels": "top"}));
-    let created = exec(&mut s, "drawing.create", json!({}));
-    assert_eq!(created["sheets"][0]["size_mm"], json!([594.0, 420.0]));
-    let open = s.open_drawing;
-    assert!(open.is_some());
-    let sheet = sheet_of(&s);
-    let top = exec(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "top", "scale": "1:2", "position_mm": [150, 150]}))["view"].clone();
-    let list = id_of(&w23_add_parts_list(&mut s, json!(sheet)));
-    let balloons = [(first, [50.0, 10.0, 40.0], [0.0, 60.0]), (second, [50.0, 50.0, 40.0], [40.0, 60.0])].map(|(holder, point, at)| {
-        let reply = exec(
-            &mut s,
-            "drawing.balloon.add",
-            json!({"view": top, "edge": {"point": point, "path": [holder, block]}, "at": at, "parts_list": ids::encode(list)}),
-        );
-        assert_eq!((&reply["status"], &reply["occurrence"]), (&json!("ok"), &json!([holder, block])), "{reply}");
-        reply["balloon"].as_str().unwrap().to_owned()
-    });
-    assert_ne!(balloons[0], balloons[1]);
-    let dims = [(first, [50.0, 10.0, 40.0]), (second, [50.0, 50.0, 40.0])].map(|(holder, point)| {
-        let reply = exec(&mut s, "drawing.dimension.add", json!({"view": top, "kind": {"length": {"edge": {"point": point, "path": [holder, block]}}}}));
-        assert_eq!(reply["status"], "ok", "{reply}");
-        reply
-    });
-    assert_ne!(dims[0]["dimension"], dims[1]["dimension"]);
-    let check_dims = |s: &mut Session, lost: bool| {
-        for (i, dim) in dims.iter().enumerate() {
-            let read = exec(s, "drawing.dimension.inspect", json!({"dimension": dim["dimension"]}));
-            assert_eq!(read["status"], if lost && i == 1 {"lost"} else {"ok"}, "{read}");
-            assert_eq!(read["record"], dim["record"]);
-            if !lost || i == 0 {
-                assert_eq!(read["value"], dim["value"]);
+        let (mut s, named) = crate::tests::w23_assembly_sheet();
+        let first = named["first_holder"];
+        let second = named["second_holder"];
+        let block = named["block"];
+        let exec = |s: &mut Session, id: &str, p: Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+        exec(&mut s, "assembly.bom.renumber", json!({"levels": "top"}));
+        let created = exec(&mut s, "drawing.create", json!({}));
+        assert_eq!(created["sheets"][0]["size_mm"], json!([594.0, 420.0]));
+        let open = s.open_drawing;
+        assert!(open.is_some());
+        let sheet = sheet_of(&s);
+        let top =
+            exec(&mut s, "drawing.view.base", json!({"sheet": sheet, "view": "top", "scale": "1:2", "position_mm": [150, 150]}))["view"].clone();
+        let list = id_of(&w23_add_parts_list(&mut s, json!(sheet)));
+        let balloons = [(first, [50.0, 10.0, 40.0], [0.0, 60.0]), (second, [50.0, 50.0, 40.0], [40.0, 60.0])].map(|(holder, point, at)| {
+            let reply = exec(
+                &mut s,
+                "drawing.balloon.add",
+                json!({"view": top, "edge": {"point": point, "path": [holder, block]}, "at": at, "parts_list": ids::encode(list)}),
+            );
+            assert_eq!((&reply["status"], &reply["occurrence"]), (&json!("ok"), &json!([holder, block])), "{reply}");
+            reply["balloon"].as_str().unwrap().to_owned()
+        });
+        assert_ne!(balloons[0], balloons[1]);
+        let dims = [(first, [50.0, 10.0, 40.0]), (second, [50.0, 50.0, 40.0])].map(|(holder, point)| {
+            let reply =
+                exec(&mut s, "drawing.dimension.add", json!({"view": top, "kind": {"length": {"edge": {"point": point, "path": [holder, block]}}}}));
+            assert_eq!(reply["status"], "ok", "{reply}");
+            reply
+        });
+        assert_ne!(dims[0]["dimension"], dims[1]["dimension"]);
+        let check_dims = |s: &mut Session, lost: bool| {
+            for (i, dim) in dims.iter().enumerate() {
+                let read = exec(s, "drawing.dimension.inspect", json!({"dimension": dim["dimension"]}));
+                assert_eq!(read["status"], if lost && i == 1 { "lost" } else { "ok" }, "{read}");
+                assert_eq!(read["record"], dim["record"]);
+                if !lost || i == 0 {
+                    assert_eq!(read["value"], dim["value"]);
+                }
             }
-        }
-    };
-    let counts = |holders: &str| [["1", "BP-100", "1"], ["2", "HL-300", holders], ["3", "SC-M6", "4"]].map(|row| row.map(String::from).to_vec());
-    let inspect = |s: &mut Session, balloon: &str| exec(s, "drawing.balloon.inspect", json!({"balloon": balloon}));
-    let check_sheet = |s: &mut Session, holders: &str, lost: bool| {
-        assert_eq!(s.open_drawing, open);
-        w23_assert_table_on_paper(s, list, &["item", "part_number", "quantity"], &counts(holders));
-        let scene = exec(s, "drawing.scene", json!({"sheet": sheet}));
-        for (i, balloon) in balloons.iter().enumerate() {
-            let removed = lost && i == 1;
-            let info = inspect(s, balloon);
-            let word = scene["balloons"].as_array().unwrap().iter().find(|b| b["balloon"] == json!(balloon)).unwrap();
-            let id = ids::decode(balloon).unwrap();
-            let group = scene["scene"]["groups"].as_array().unwrap().iter().find(|g| g["object"] == json!(id)).unwrap();
-            assert_eq!(info["occurrence"], json!([if i == 0 { first } else { second }, block]));
-            assert_eq!(info["status"], if removed { "lost" } else { "ok" });
-            assert_eq!(info["row_status"], if removed { "not_found" } else { "ok" });
-            assert_eq!((&word["status"], &word["row_status"], &word["drawn"]), (&info["status"], &info["row_status"], &json!(true)));
-            assert_eq!(group["kind"], "balloon");
-            let items = group["items"].as_array().unwrap();
-            let text = items.iter().filter(|item| item["kind"] == "text").collect::<Vec<_>>();
-            let fills = items.iter().filter(|item| item["kind"] == "fill").count();
-            if removed {
-                assert!(text.is_empty() && fills == 0, "{group}");
-                assert!(items.iter().any(|item| item["kind"] == "stroke" && item["closed"] == true), "{group}");
-            } else {
-                assert_eq!((&info["item"], &word["item"]), (&json!("2"), &json!("2")));
-                assert_eq!(info["parts_list"], json!(ids::encode(list)));
-                assert_eq!(text.len(), 1);
-                assert_eq!(text[0]["text"], "2");
-                assert_eq!(fills, 1);
+        };
+        let counts = |holders: &str| [["1", "BP-100", "1"], ["2", "HL-300", holders], ["3", "SC-M6", "4"]].map(|row| row.map(String::from).to_vec());
+        let inspect = |s: &mut Session, balloon: &str| exec(s, "drawing.balloon.inspect", json!({"balloon": balloon}));
+        let check_sheet = |s: &mut Session, holders: &str, lost: bool| {
+            assert_eq!(s.open_drawing, open);
+            w23_assert_table_on_paper(s, list, &["item", "part_number", "quantity"], &counts(holders));
+            let scene = exec(s, "drawing.scene", json!({"sheet": sheet}));
+            for (i, balloon) in balloons.iter().enumerate() {
+                let removed = lost && i == 1;
+                let info = inspect(s, balloon);
+                let word = scene["balloons"].as_array().unwrap().iter().find(|b| b["balloon"] == json!(balloon)).unwrap();
+                let id = ids::decode(balloon).unwrap();
+                let group = scene["scene"]["groups"].as_array().unwrap().iter().find(|g| g["object"] == json!(id)).unwrap();
+                assert_eq!(info["occurrence"], json!([if i == 0 { first } else { second }, block]));
+                assert_eq!(info["status"], if removed { "lost" } else { "ok" });
+                assert_eq!(info["row_status"], if removed { "not_found" } else { "ok" });
+                assert_eq!((&word["status"], &word["row_status"], &word["drawn"]), (&info["status"], &info["row_status"], &json!(true)));
+                assert_eq!(group["kind"], "balloon");
+                let items = group["items"].as_array().unwrap();
+                let text = items.iter().filter(|item| item["kind"] == "text").collect::<Vec<_>>();
+                let fills = items.iter().filter(|item| item["kind"] == "fill").count();
+                if removed {
+                    assert!(text.is_empty() && fills == 0, "{group}");
+                    assert!(items.iter().any(|item| item["kind"] == "stroke" && item["closed"] == true), "{group}");
+                } else {
+                    assert_eq!((&info["item"], &word["item"]), (&json!("2"), &json!("2")));
+                    assert_eq!(info["parts_list"], json!(ids::encode(list)));
+                    assert_eq!(text.len(), 1);
+                    assert_eq!(text[0]["text"], "2");
+                    assert_eq!(fills, 1);
+                }
             }
-        }
-        assert_eq!(s.drawing("test").unwrap().balloons.len(), 2);
-    };
-    exec(&mut s, "drawing.set", json!({"updates": if deferred {"deferred"} else {"automatic"}}));
-    exec(&mut s, "drawing.update", json!({}));
-    check_sheet(&mut s, "2", false);
-    check_dims(&mut s, false);
-    let before = inspect(&mut s, &balloons[1])["record"].clone();
-    exec(&mut s, "selection.delete", json!({"occurrences": [second]}));
-    assert_eq!(s.open_drawing, open, "the model edit must not close the sheet");
-    let status = exec(&mut s, "drawing.status", json!({}));
-    assert!(status["waiting"].as_u64().unwrap() > 0, "{status}");
-    if deferred {
-        let held = exec(&mut s, "drawing.scene", json!({"sheet": sheet}));
-        assert!(held["out_of_date"].as_array().unwrap().contains(&top), "{held}");
+            assert_eq!(s.drawing("test").unwrap().balloons.len(), 2);
+        };
+        exec(&mut s, "drawing.set", json!({"updates": if deferred {"deferred"} else {"automatic"}}));
         exec(&mut s, "drawing.update", json!({}));
+        check_sheet(&mut s, "2", false);
+        check_dims(&mut s, false);
+        let before = inspect(&mut s, &balloons[1])["record"].clone();
+        exec(&mut s, "selection.delete", json!({"occurrences": [second]}));
+        assert_eq!(s.open_drawing, open, "the model edit must not close the sheet");
+        let status = exec(&mut s, "drawing.status", json!({}));
+        assert!(status["waiting"].as_u64().unwrap() > 0, "{status}");
+        if deferred {
+            let held = exec(&mut s, "drawing.scene", json!({"sheet": sheet}));
+            assert!(held["out_of_date"].as_array().unwrap().contains(&top), "{held}");
+            exec(&mut s, "drawing.update", json!({}));
+        }
+        check_sheet(&mut s, "1", true);
+        check_dims(&mut s, true);
+        assert_eq!(inspect(&mut s, &balloons[1])["record"], before, "the lost balloon keeps its original reference");
     }
-    check_sheet(&mut s, "1", true);
-    check_dims(&mut s, true);
-    assert_eq!(inspect(&mut s, &balloons[1])["record"], before, "the lost balloon keeps its original reference");
+}
+
+/// #28974: a second (and third) parts list added to a sheet without an explicit `place` stacks
+/// clear of existing tables on that sheet rather than landing on top of the first, while a list
+/// on another sheet still starts at the corner and an explicit `place` is kept verbatim.
+#[test]
+fn default_placed_tables_keep_clear_of_existing_tables_on_the_sheet() {
+    let mut s = assembly();
+    let sheet = sheet_of(&s);
+    let first_reply = run(&mut s, ADD, json!({"sheet": sheet, "kind": "parts_list"}));
+    let second_reply = run(&mut s, ADD, json!({"sheet": sheet, "kind": "parts_list"}));
+    let third_reply = run(&mut s, ADD, json!({"sheet": sheet, "kind": "parts_list"}));
+    assert_eq!(first_reply["record"]["place"], json!({"anchor": {"corner": "top_right", "offset_mm": [0.0, 0.0]}}));
+    assert_eq!(second_reply["record"]["place"]["anchor"]["corner"], json!("top_right"));
+    assert_eq!(third_reply["record"]["place"]["anchor"]["corner"], json!("top_right"));
+
+    let (first, second, third) = (id_of(&first_reply), id_of(&second_reply), id_of(&third_reply));
+    let b1 = on_sheet(&s, first).1.expect("first table bounds");
+    let b2 = on_sheet(&s, second).1.expect("second table bounds");
+    let b3 = on_sheet(&s, third).1.expect("third table bounds");
+    let room = Room::on(&s.drawing("test").unwrap().sheets[0], "test").unwrap();
+    for (label, b) in [("first", b1), ("second", b2), ("third", b3)] {
+        assert!(room.holds(&b), "{label} table stays inside drawing space and off title block: {b:?}");
     }
+    assert!((b1.min.y - b2.max.y - TABLE_GAP_MM).abs() < 1e-6, "second stacks below first by {TABLE_GAP_MM} mm: {b1:?} vs {b2:?}");
+    assert!((b2.min.y - b3.max.y - TABLE_GAP_MM).abs() < 1e-6, "third stacks below second by {TABLE_GAP_MM} mm: {b2:?} vs {b3:?}");
+    assert!((b1.max.x - b2.max.x).abs() < 1e-6 && (b2.max.x - b3.max.x).abs() < 1e-6);
+
+    // A second revision table stacks above the first at the bottom left.
+    let rev1 = id_of(&run(&mut s, ADD, json!({"sheet": sheet, "kind": "revision"})));
+    let rev2 = id_of(&run(&mut s, ADD, json!({"sheet": sheet, "kind": "revision"})));
+    let r1 = on_sheet(&s, rev1).1.expect("first revision bounds");
+    let r2 = on_sheet(&s, rev2).1.expect("second revision bounds");
+    assert!(room.holds(&r1) && room.holds(&r2), "revision tables stay inside room: {r1:?} {r2:?}");
+    assert!((r2.min.y - r1.max.y - TABLE_GAP_MM).abs() < 1e-6, "second revision stacks above first: {r1:?} vs {r2:?}");
+
+    // An explicit `place` is preserved verbatim even when it matches an existing table.
+    let explicit = run(
+        &mut s,
+        ADD,
+        json!({"sheet": sheet, "kind": "parts_list", "set": {"place": {"anchor": {"corner": "top_right", "offset_mm": [0.0, 0.0]}}}}),
+    );
+    assert_eq!(explicit["record"]["place"], json!({"anchor": {"corner": "top_right", "offset_mm": [0.0, 0.0]}}));
+
+    // Another sheet with no tables yet still starts at top_right [0, 0].
+    let sheet2 = s.execute("drawing.sheet.add", &json!({})).unwrap()["sheet"].as_str().unwrap().to_string();
+    let on_other = run(&mut s, ADD, json!({"sheet": sheet2, "kind": "parts_list"}));
+    assert_eq!(on_other["record"]["place"], json!({"anchor": {"corner": "top_right", "offset_mm": [0.0, 0.0]}}));
+}
+
+/// #28974: when no vertical room remains above the title block on the right margin, a second
+/// default-placed parts list shifts left along the top edge instead of overlapping the first
+/// table or the title block.
+#[test]
+fn default_placed_parts_list_shifts_left_when_right_column_hits_title_block() {
+    let mut s = assembly();
+    let sheet = sheet_of(&s);
+    // Make the first parts list tall enough that a second identical list cannot fit above the title block.
+    let first = id_of(&run(&mut s, ADD, json!({"sheet": sheet, "kind": "parts_list", "set": {"row_height_mm": 70.0}})));
+    let second = id_of(&run(&mut s, ADD, json!({"sheet": sheet, "kind": "parts_list", "set": {"row_height_mm": 70.0}})));
+    let b1 = on_sheet(&s, first).1.expect("first tall table bounds");
+    let b2 = on_sheet(&s, second).1.expect("second tall table bounds");
+    let room = Room::on(&s.drawing("test").unwrap().sheets[0], "test").unwrap();
+    assert!(room.holds(&b1) && room.holds(&b2), "both tables fit off the title block: {b1:?} {b2:?}");
+    let shared = b1.intersection(&b2).size();
+    assert!(shared.x <= 1e-6 || shared.y <= 1e-6, "tables must not overlap: {b1:?} vs {b2:?}");
+    assert!((b1.min.x - b2.max.x - TABLE_GAP_MM).abs() < 1e-6, "second shifted left by {TABLE_GAP_MM} mm: {b1:?} vs {b2:?}");
+    assert!((b1.max.y - b2.max.y).abs() < 1e-6, "second stays aligned with the top margin: {b1:?} vs {b2:?}");
 }

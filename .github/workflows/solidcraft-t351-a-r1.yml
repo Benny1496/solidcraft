@@ -1,10 +1,10 @@
-name: SolidCraft Test 351 - T351-A Main integration and repository checks
+name: SolidCraft T351-A-R1 - Main integration and repository checks
 on:
   push:
     branches:
-      - tests/solidcraft-t351
+      - tests/solidcraft-t351-a-r1
     paths:
-      - .github/workflows/solidcraft-t351.yml
+      - .github/workflows/solidcraft-t351-a-r1.yml
 permissions:
   contents: read
 jobs:
@@ -20,21 +20,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Pin Main and apply verified test-only drafts
+        id: prepare
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t351-a"
+          out="$RUNNER_TEMP/t351-a-r1"
           mkdir -p "$out" "$out/drafts" "$out/checks"
-          pin=f371e9ad83dd9aa37888c30bad057796f2edb349
+          pin=171e28b4db612da3d5f6de304d018044a41938ae
           git rev-parse HEAD > "$out/workflow-source.txt"
           cat > "$out/overlay.tsv" <<'ROWS'
-          crates/engine/src/cmd/drawing_tests.rs T351_drawing_tests_DRAFT.rs c6f9eee5533c10f843170f568c92c2e8be886589 1630eff87f932ca8c855b85fc50101853a5fb8d3175e5a20976b8c9202ef3474
-          crates/engine/src/cmd/drawing_dimension_tests.rs T351_drawing_dimension_tests_DRAFT.rs d6786624bb1155b820b3d13bf6c701f07468c9f7 14571a413f3f070a332515934162cc0f3f0c762ee20378c6fc7bf84aeb3e499f
-          crates/engine/src/cmd/drawing_table_tests.rs T351_drawing_table_tests_DRAFT.rs 327c2fdd364441e87972160aab3ed6f26d446e61 7027de664d27c81274866b9491a0786f322949baa70c88334ada5c173defcaac
-          crates/engine/src/tests.rs T351_engine_tests_DRAFT.rs 31f6c8e4f7d58b9fa386bfb6f04b455fc7b5aa9f 068b6607497eb2636479f50271f192764b92eefe7c0c59a2fd8dc83bb50ecbba
-          crates/ui-egui/src/drawing_workspace.rs T351_drawing_workspace_DRAFT.rs bf1f1c51ca0f4ff1566d3889acce0963280e8b1f 0a82433fb1b465d482a91aa75358c4b826ea43a95b66e1659f2f107c58f66e33
+          crates/engine/src/cmd/drawing_tests.rs T351-A-R1_drawing_tests_DRAFT.rs c6f9eee5533c10f843170f568c92c2e8be886589 19a7c3d1283bd66cdf28860d69e32075dc45d0d3ae0f966f3963c62436f1ec91
+          crates/engine/src/cmd/drawing_dimension_tests.rs T351-A-R1_drawing_dimension_tests_DRAFT.rs d6786624bb1155b820b3d13bf6c701f07468c9f7 5547a1af76eb0174f6410e7e8f66c5ffaedf5e39fc63c6cc3b52447143e2a94a
+          crates/engine/src/cmd/drawing_table_tests.rs T351-A-R1_drawing_table_tests_DRAFT.rs 2103623840ab72b7571490a162479c2248e39b73 238f56c0aeba58eacb80803116b9ded46bd46f36e552cf52617c46e990dfb218
+          crates/engine/src/tests.rs T351-A-R1_engine_tests_DRAFT.rs d71e67592b1689a7cbf0d086f335b2515b6ed0a1 346ce44fa6b4495ab3148f1771136bee8dd2ff4d8539d285c404d3076f2c83fd
+          crates/ui-egui/src/drawing_workspace.rs T351-A-R1_drawing_workspace_REBASE_DRAFT.rs b82c8ba2fb2a8c5683f78dbe44a66f191003a5c5 955f74f272fa32521be4f8fb0e4e70b7965a922d3e9d0ed5ba2c7db92a04ae6b
           ROWS
           while read -r path fixture old sha; do
-            cp "tests/fixtures/t351/$fixture" "$out/drafts/$fixture"
+            cp "tests/fixtures/t351-a-r1/$fixture" "$out/drafts/$fixture"
             printf '%s  %s\n' "$sha" "$out/drafts/$fixture" | sha256sum -c -
           done < "$out/overlay.tsv"
           git fetch --depth=2 --no-tags https://github.com/tangency-labs/solidcraft.git "$pin"
@@ -42,11 +43,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$pin"
           git update-ref refs/remotes/origin/main "$pin"
           git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
-          test "$(git hash-object .github/workflows/ci.yml)" = caa5794a3b602ad1ca52ad722f77a17c89eedce4
-          test "$(git hash-object Cargo.lock)" = fbbe8e389f85e4a6e5ba66c6d198633b4b039ae4
-          test "$(git hash-object Cargo.toml)" = 04c4e7c582518fc6ea6baeb2fbb7123d7ce7379d
+          test "$(git hash-object .github/workflows/ci.yml)" = c62d46c2854b1a3ef73787f5d5cd4e175bb3453c
+          test "$(git hash-object Cargo.lock)" = 22322eb452e7820668cb21144a838cd6efb6b256
+          test "$(git hash-object Cargo.toml)" = 28602b2420ee64c1c34ef0a9d8a4625ed0d2e354
           test "$(git hash-object rust-toolchain.toml)" = 11983125a16416ca95bec2898d33cf65a94fe42c
           test "$(git hash-object .config/nextest.toml)" = f5234a606688315d39e7d7b806abe3f7eb65ccb9
+          test "$(git hash-object crates/engine/Cargo.toml)" = 1f869ef5b37a949cc8ad099ef8facc4720b28743
+          test "$(git hash-object crates/ui-egui/Cargo.toml)" = 2ccade1744bef0e749b67b73c1b8cbc273c79b39
           while read -r path fixture old sha; do
             test "$(git hash-object "$path")" = "$old"
             cp "$out/drafts/$fixture" "$path"
@@ -92,12 +95,12 @@ jobs:
           NAMES
           python3 - <<'PY'
           import os, pathlib, re
-          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-a'
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-a-r1'
           rows = [line.split() for line in (out / 'expected-tests.txt').read_text().splitlines()]
           expected = dict(rows)
           assert len(rows) == len(expected) == 22
           found = {n: [] for n in expected}
-          for root in ('crates/engine/src', 'crates/ui-egui/src'):
+          for root in ('crates/engine/src', 'crates/engine/tests', 'crates/ui-egui/src', 'crates/ui-egui/tests'):
               for path in pathlib.Path(root).rglob('*.rs'):
                   source = path.read_text()
                   for name in expected:
@@ -109,17 +112,19 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=no)"
           printf '%s\n' 'PASS: five test-only files, pinned Main, 22 unique names' > "$out/integration.txt"
       - name: Install pinned Rust and rustfmt
+        id: toolchain
         run: |
           set -euo pipefail
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt
-          rustc -Vv > "$RUNNER_TEMP/t351-a/rustc.txt"
-          cargo -V > "$RUNNER_TEMP/t351-a/cargo.txt"
-          rustfmt --version > "$RUNNER_TEMP/t351-a/rustfmt.txt"
-          node --version > "$RUNNER_TEMP/t351-a/node.txt"
-      - name: Run all 20 official repository checks with individual logs
+          rustc -Vv > "$RUNNER_TEMP/t351-a-r1/rustc.txt"
+          cargo -V > "$RUNNER_TEMP/t351-a-r1/cargo.txt"
+          rustfmt --version > "$RUNNER_TEMP/t351-a-r1/rustfmt.txt"
+          node --version > "$RUNNER_TEMP/t351-a-r1/node.txt"
+      - name: Initialize individual repository checks
+        id: init
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t351-a"
+          out="$RUNNER_TEMP/t351-a-r1"
           cat > "$out/check-names.tsv" <<'CHECKS'
           01	Format
           02	Asset attribution
@@ -143,6 +148,9 @@ jobs:
           20	Claim, triage and PR-check bot tests
           CHECKS
           printf 'index\tcommand_exit\ttee_exit\n' > "$out/check-results.tsv"
+          cat > "$out/checks.sh" <<'CHECK_SCRIPT'
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-a-r1"
           run_check() {
             local idx="$1"
             shift
@@ -153,87 +161,70 @@ jobs:
             set -e
             printf '%s\t%s\t%s\n' "$idx" "${codes[0]}" "${codes[1]}" >> "$out/check-results.tsv"
             printf 'Check %s: command=%s tee=%s\n' "$idx" "${codes[0]}" "${codes[1]}"
+            if (( codes[0] != 0 || codes[1] != 0 )); then return 1; fi
           }
           check_01() {
             cargo fmt --all -- --check
           }
-          run_check 01 check_01
           check_02() {
             cargo xtask assets
           }
-          run_check 02 check_02
           check_03() {
             cargo xtask icons
           }
-          run_check 03 check_03
           check_04() {
             cargo xtask licences --check
           }
-          run_check 04 check_04
           check_05() {
             cargo xtask package-includes
             cargo test -p xtask package_includes --locked
           }
-          run_check 05 check_05
           check_06() {
             cargo xtask layers
           }
-          run_check 06 check_06
           check_07() {
             cargo xtask ui-containers
             cargo test -p xtask ui_containers --locked
             cargo xtask ui-modules
             cargo test -p xtask ui_modules --locked
           }
-          run_check 07 check_07
           check_08() {
             cargo xtask lists
           }
-          run_check 08 check_08
           check_09() {
             cargo xtask i18n --check --no-registry
           }
-          run_check 09 check_09
           check_10() {
             cargo xtask mesh-decisions
             cargo test -p xtask mesh_decisions --locked
           }
-          run_check 10 check_10
           check_11() {
             cargo xtask app-geometry
             cargo test -p xtask app_geometry --locked
           }
-          run_check 11 check_11
           check_12() {
             cargo xtask ui-text-ids
             cargo test -p xtask ui_text_ids --locked
           }
-          run_check 12 check_12
           check_13() {
             cargo xtask skills
             cargo test -p xtask skills --locked
           }
-          run_check 13 check_13
           check_14() {
             bash scripts/test-format-pending.sh
           }
-          run_check 14 check_14
           check_15() {
             cargo xtask web-offline-test || echo "::warning title=Web app offline test failed (non-blocking, #14591)::cargo xtask web-offline-test failed; see this step's log. Tracked in #14591."
           }
-          run_check 15 check_15
           check_16() {
             python3 -I scripts/ci/test_affected.py
           }
-          run_check 16 check_16
           check_17() {
             python3 -I scripts/ci/test_main_merge.py
           }
-          run_check 17 check_17
           check_18() {
             python3 -I scripts/ci/test_solidcore_publish.py
           }
-          run_check 18 check_18
           check_19() {
             if test -f tests/fixtures/w23a-drawing-updates/validate.py; then
               python3 -I tests/fixtures/w23a-drawing-updates/validate.py
@@ -242,28 +233,106 @@ jobs:
               python3 -I tests/fixtures/w23-assembly-sheet/validate.py
             fi
           }
-          run_check 19 check_19
           check_20() {
             node --test scripts/claim/*.test.js scripts/triage/*.test.js scripts/pr-checks/*.test.js
           }
-          run_check 20 check_20
+          [[ "${1:-}" =~ ^(0[1-9]|1[0-9]|20)$ ]]
+          run_check "$1" "check_$1"
+          CHECK_SCRIPT
+          bash -n "$out/checks.sh"
+      - name: "01 - Format"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 01
+      - name: "02 - Asset attribution"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 02
+      - name: "03 - UI icon standards and review tool"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 03
+      - name: "04 - Licences"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 04
+      - name: "05 - Package includes"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 05
+      - name: "06 - Dependency layers"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 06
+      - name: "07 - Universal UI containers"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 07
+      - name: "08 - Sorted lists"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 08
+      - name: "09 - Translations in the complete catalogs"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 09
+      - name: "10 - Model decisions use exact geometry, not meshes"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 10
+      - name: "11 - Apps compute no geometry"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 11
+      - name: "12 - UI text is read by checked ids"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 12
+      - name: "13 - Agent router and skills cite real files"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 13
+      - name: "14 - Design format pending changes"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 14
+      - name: "15 - Web app offline use and updates (headless Chrome)"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 15
+      - name: "16 - Affected-package selection self-test"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 16
+      - name: "17 - Merge-of-main detection self-test"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 17
+      - name: "18 - SolidCore publish-list self-test"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 18
+      - name: "19 - Drawing acceptance fixture contracts"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 19
+      - name: "20 - Claim, triage and PR-check bot tests"
+        if: always() && !cancelled() && steps.prepare.outcome == 'success' && steps.toolchain.outcome == 'success' && steps.init.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t351-a-r1/checks.sh" 20
+      - name: Summarize all official checks
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
           python3 - <<'PY'
           import csv, os, pathlib
-          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-a'
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-a-r1'
           rows = list(csv.DictReader((out / 'check-results.tsv').open(), delimiter='\t'))
           assert [r['index'] for r in rows] == [f'{i:02d}' for i in range(1,21)], rows
           failed = [r for r in rows if r['command_exit'] != '0' or r['tee_exit'] != '0']
           (out / 'checks-result.txt').write_text(f'{20-len(failed)}/20 official checks returned success; failed={failed}\n')
           assert not failed, failed
           PY
-          sha256sum -c "$out/input-sha256.txt"
-          test -z "$(git status --porcelain --untracked-files=no)"
-          printf '%s\n' 'PASS: integrated test-only candidate and all 20 official repository checks' > "$out/result.txt"
-      - name: Seal evidence
-        if: always()
+      - name: Verify final source integrity even when a check fails
+        if: always() && !cancelled()
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/t351-a"
+          out="$RUNNER_TEMP/t351-a-r1"
+          test -s "$out/input-sha256.txt"
+          sha256sum -c "$out/input-sha256.txt" 2>&1 | tee "$out/final-source-check.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          printf '%s\n' PASS > "$out/final-integrity.txt"
+      - name: Record successful validation
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-a-r1"
+          printf '%s\n' 'PASS: integrated test-only candidate and all 20 official repository checks' > "$out/result.txt"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-a-r1"
           mkdir -p "$out"
           cd "$out"
           free -h > resources.txt
@@ -271,9 +340,9 @@ jobs:
           find . -type f ! -name SHA256SUMS ! -path './drafts/*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
           rm -rf "$out/drafts"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && !cancelled()
         with:
-          name: t351-a-results
-          path: ${{ runner.temp }}/t351-a
+          name: t351-a-r1-results
+          path: ${{ runner.temp }}/t351-a-r1
           if-no-files-found: error
           retention-days: 7
