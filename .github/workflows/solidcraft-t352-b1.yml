@@ -1,4 +1,4 @@
-name: SolidCraft T352-B1 - pinned candidate and affected scope
+name: SolidCraft T352-B1-R1 - pinned candidate and affected scope
 on:
   push:
     branches:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled()
         with:
-          name: t352-b1-results
+          name: t352-b1-r1-results
           path: ${{ runner.temp }}/t352-b1
           if-no-files-found: error
           retention-days: 7

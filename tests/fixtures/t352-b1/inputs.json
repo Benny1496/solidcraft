@@ -4,14 +4,14 @@
   "source_run": 48563498304,
   "source_artifact": 16415710403,
   "source_patch_sha256": "f7663e8c8c86b3a7b68131872dea1954f86017cd38f75d28379a0dd76b94d476",
-  "status": "static draft; no GitHub commit/tree or runtime validation",
+  "status": "static rustfmt import order correction after T352-B1; runtime format recheck pending",
   "files": [
     {
       "path": "crates/engine/src/cmd/drawing_dimension_tests.rs",
-      "file": "T352-A_drawing_dimension_tests_DRAFT.rs",
+      "file": "T352-B1-R1_drawing_dimension_tests_DRAFT.rs",
       "base_blob": "ab27a434db600708dc01b07890936fb4242e645e",
       "base_sha256": "5f847fec965ded21fad9b8e942d9ea32290dd9b38de97a49222aed9f47755af9",
-      "sha256": "8558297ba2931e48c3bbdc4774c3cec6ddebf1159e5de714c9fae5db67937bfe",
+      "sha256": "c96268e26b3e41743f0820967c135d7794fe296b03fa5fb8108fc8dffe86d279",
       "hunks": 2
     },
     {
@@ -67,7 +67,7 @@
     "crates/ui-kit/Cargo.toml": "3122635968fce5e2be0783fffacbd12558290c92",
     ".cargo/config.toml": "ea6a84aaab12db95651652fb020d389e6f4687af"
   },
-  "patch_sha256": "2df42c6181488bd947d9dec8e907c38e265f53d15553dde15bf6d0958ae8945e",
+  "patch_sha256": "bf9e59a13b8b7be69f6fbfcb24a3838bb99b7e6565acc80972da913f6bbd6ce5",
   "inventory": [
     {
       "name": "w23_open_sheet_automatic_and_deferred_updates",

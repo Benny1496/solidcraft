@@ -22,7 +22,7 @@ run_gate() {
 }
 cp tests/fixtures/t352-b1/{candidate.patch,inputs.json} "$out/"
 git rev-parse HEAD > "$out/workflow-source.txt"
-printf '%s\n' '2df42c6181488bd947d9dec8e907c38e265f53d15553dde15bf6d0958ae8945e  candidate.patch' 'aa6e21ed80c5041259a589127bc36a207c282bfadb89e899e5d7da74a848a520  inputs.json' > "$out/input-manifest.sha256"
+printf '%s\n' 'bf9e59a13b8b7be69f6fbfcb24a3838bb99b7e6565acc80972da913f6bbd6ce5  candidate.patch' '3b1082b603a5f4796fe2f499781a14152eada05c6947bc5aa0d3555dcaebc119  inputs.json' > "$out/input-manifest.sha256"
 (cd "$out" && sha256sum -c input-manifest.sha256)
 run_gate fetch timeout --signal=TERM --kill-after=20s 8m git fetch --depth=2 --no-tags https://github.com/tangency-labs/solidcraft.git "$pin"
 git switch --detach FETCH_HEAD
