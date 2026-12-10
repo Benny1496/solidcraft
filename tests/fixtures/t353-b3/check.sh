@@ -126,9 +126,6 @@ started=$(date +%s)
 build_rc=0
 run_gate build env RUSTC_WRAPPER=sccache cargo test --locked -p solidcraft-engine --lib --profile ci --no-run --message-format=json-render-diagnostics -v || build_rc=$?
 printf '%s\n' "$(( $(date +%s) - started ))" > "$out/build-seconds.txt"
-run_gate sccache-stats sccache --show-stats --stats-format json
-cp "$out/sccache-stats.stdout.log" "$out/sccache-after.json"
-run_gate sccache-stop sccache --stop-server
 sha256sum -c "$out/source-sha256.txt" | tee "$out/final-source-check.txt"
 git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
 test ! -s "$out/final-git-status.txt"
@@ -157,9 +154,39 @@ info = {'package_id':r['package_id'], 'path':str(rel), 'sha256':digest, 'bytes':
 print(json.dumps(info, indent=2))
 PY
 sha256sum -c "$out/engine-test-program.sha256"
+# Compilation and executable/source gates above are independent of cache telemetry.
+# Keep the server alive throughout the long, potentially non-cacheable final link.
+# Preserve raw failures. Only a documented already-stopped server is nonfatal.
+stats_rc=0
+run_gate sccache-stats sccache --show-stats --stats-format json || stats_rc=$?
+test "$(sed -n 's/^stdout_tee=//p' "$out/sccache-stats.exit")" = 0
+test "$(sed -n 's/^stderr_tee=//p' "$out/sccache-stats.exit")" = 0
+if [ "$stats_rc" = 0 ]; then
+  cp "$out/sccache-stats.stdout.log" "$out/sccache-after.json"
+  python3 - "$out" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+stats = json.loads((out / 'sccache-after.json').read_text())['stats']
+status = 'AVAILABLE' if stats['compile_requests'] > 0 else 'UNAVAILABLE_OR_NO_REQUESTS'
+(out / 'cache-telemetry-status.txt').write_text(status + '\n')
+PY
+else
+  grep -Fq 'Connection refused (os error 111)' "$out/sccache-stats.stderr.log"
+  printf '%s\n' 'UNAVAILABLE: cache server already stopped; raw stats exit retained' > "$out/cache-telemetry-status.txt"
+fi
+stop_rc=0
+run_gate sccache-stop sccache --stop-server || stop_rc=$?
+test "$(sed -n 's/^stdout_tee=//p' "$out/sccache-stop.exit")" = 0
+test "$(sed -n 's/^stderr_tee=//p' "$out/sccache-stop.exit")" = 0
+if [ "$stop_rc" = 0 ]; then
+  printf '%s\n' 'STOPPED' > "$out/cache-stop-status.txt"
+else
+  grep -Fq 'Connection refused (os error 111)' "$out/sccache-stop.stderr.log"
+  printf '%s\n' 'ALREADY_STOPPED: connection refused; raw exit retained' > "$out/cache-stop-status.txt"
+fi
 find target/ci -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/target-sha256.txt"
 (cd "$SCCACHE_DIR" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$out/sccache-sha256.txt"
 test -s "$out/target-sha256.txt"
 test -s "$out/sccache-sha256.txt"
 du -sh target/ci "$SCCACHE_DIR" "$HOME/.cargo/registry" > "$out/cache-size.txt"
-printf '%s\n' 'PASS: T353-B3 fresh Engine lib-test executable built and hashed; 18 functional tests pending; cache save follows' > "$out/result.txt"
+printf '%s\n' 'PASS: T353-B3-R1 fresh Engine lib-test executable built and hashed; 18 functional tests pending; cache save follows' > "$out/result.txt"
