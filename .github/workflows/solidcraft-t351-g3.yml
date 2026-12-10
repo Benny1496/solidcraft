@@ -1,0 +1,555 @@
+name: SolidCraft T351-G3 - scoped native GPU CLI MCP Clippy
+on:
+  push:
+    branches:
+      - tests/solidcraft-t351-b1
+    paths:
+      - .github/workflows/solidcraft-t351-g3.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gpu_cli_mcp_clippy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUST_MIN_STACK: '8388608'
+      SOLIDCRAFT_GPU: software
+      SOLIDCRAFT_REQUIRE_GPU: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      GALLIUM_DRIVER: llvmpipe
+      SCCACHE_DIR: /home/runner/.cache/sccache-w23
+      SCCACHE_CACHE_SIZE: '4G'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pin Main and apply verified test-only drafts
+        id: prepare
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          mkdir -p "$out" "$out/drafts" "$out/checks"
+          pin=9d9bd859f1bf06067888213a11f5f7bd7320071e
+          git rev-parse HEAD > "$out/workflow-source.txt"
+          cat > "$out/overlay.tsv" <<'ROWS'
+          crates/engine/src/cmd/drawing_tests.rs T351-A-R1_drawing_tests_DRAFT.rs c6f9eee5533c10f843170f568c92c2e8be886589 19a7c3d1283bd66cdf28860d69e32075dc45d0d3ae0f966f3963c62436f1ec91
+          crates/engine/src/cmd/drawing_dimension_tests.rs T351-A-R1_drawing_dimension_tests_DRAFT.rs d6786624bb1155b820b3d13bf6c701f07468c9f7 5547a1af76eb0174f6410e7e8f66c5ffaedf5e39fc63c6cc3b52447143e2a94a
+          crates/engine/src/cmd/drawing_table_tests.rs T351-A-R1_drawing_table_tests_DRAFT.rs 2103623840ab72b7571490a162479c2248e39b73 238f56c0aeba58eacb80803116b9ded46bd46f36e552cf52617c46e990dfb218
+          crates/engine/src/tests.rs T351-B1_engine_tests_DRAFT.rs 83d088367bdade56f393857a3729eff271c737d0 57e19c1c7d5e107c9197be9f4444bf290ab3cce188f710d66b2a2e0aced8b32c
+          crates/ui-egui/src/drawing_workspace.rs T351-A-R1_drawing_workspace_REBASE_DRAFT.rs b82c8ba2fb2a8c5683f78dbe44a66f191003a5c5 955f74f272fa32521be4f8fb0e4e70b7965a922d3e9d0ed5ba2c7db92a04ae6b
+          ROWS
+          while read -r path fixture old sha; do
+            cp "tests/fixtures/t351-b1/$fixture" "$out/drafts/$fixture"
+            printf '%s  %s\n' "$sha" "$out/drafts/$fixture" | sha256sum -c -
+          done < "$out/overlay.tsv"
+          git fetch --depth=2 --no-tags https://github.com/tangency-labs/solidcraft.git "$pin"
+          git switch --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$pin"
+          git update-ref refs/remotes/origin/main "$pin"
+          git rev-parse HEAD HEAD^{tree} > "$out/source.txt"
+          test "$(git hash-object .github/workflows/ci.yml)" = b238f2df9600f03451089750273507bda913abde
+          test "$(git hash-object Cargo.lock)" = 65649b7a765b46c1d9c5fd12d561dcf30d5cbbb6
+          test "$(git hash-object Cargo.toml)" = ac725ca33b1ffc38d7211783d92a7491fb16ad15
+          test "$(git hash-object rust-toolchain.toml)" = 11983125a16416ca95bec2898d33cf65a94fe42c
+          test "$(git hash-object .config/nextest.toml)" = f5234a606688315d39e7d7b806abe3f7eb65ccb9
+          test "$(git hash-object crates/engine/Cargo.toml)" = 1f869ef5b37a949cc8ad099ef8facc4720b28743
+          test "$(git hash-object crates/ui-egui/Cargo.toml)" = 2ccade1744bef0e749b67b73c1b8cbc273c79b39
+          while read -r path fixture old sha; do
+            test "$(git hash-object "$path")" = "$old"
+            cp "$out/drafts/$fixture" "$path"
+            printf '%s  %s\n' "$sha" "$path" | sha256sum -c -
+            git add -- "$path"
+          done < "$out/overlay.tsv"
+          git diff --cached --check
+          cut -d' ' -f1 "$out/overlay.tsv" | sort > "$out/expected-paths.txt"
+          git diff --cached --name-only | sort > "$out/changed-files.txt"
+          diff -u "$out/expected-paths.txt" "$out/changed-files.txt"
+          git diff --cached > "$out/test.patch"
+          git -c user.name='SolidCraft isolated test' -c user.email='test@invalid.example' -c commit.gpgsign=false commit -m 'test: W23 isolated validation snapshot'
+          test "$(git rev-parse HEAD^)" = "$pin"
+          test "$(git merge-base HEAD refs/remotes/origin/main)" = "$pin"
+          git rev-parse HEAD HEAD^{tree} > "$out/candidate.txt"
+          git diff --check HEAD^ HEAD
+          git diff --name-only HEAD^ HEAD | sort | diff -u "$out/expected-paths.txt" -
+          while read -r path fixture old sha; do sha256sum "$path"; done < "$out/overlay.tsv" > "$out/input-sha256.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml .config/nextest.toml crates/engine/Cargo.toml crates/ui-egui/Cargo.toml >> "$out/input-sha256.txt"
+          cat > "$out/expected-tests.txt" <<'NAMES'
+          the_assembly_sheets_parts_list_matches_the_hand_counts  crates/engine/src/cmd/bom_tests.rs
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening  crates/engine/src/cmd/bom_tests.rs
+          a_purchased_screw_keeps_the_assembly_sheets_counts  crates/engine/src/cmd/bom_tests.rs
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level  crates/engine/src/cmd/bom_tests.rs
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay  crates/engine/src/cmd/drawing_balloon_tests.rs
+          balloons_on_the_assembly_sheet_read_their_holders_row  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model  crates/engine/src/cmd/drawing_table_tests.rs
+          the_open_assembly_sheet_follows_a_deleted_holder  crates/engine/src/cmd/drawing_table_tests.rs
+          the_assembly_sheets_views_keep_what_they_show_through_the_model  crates/engine/src/cmd/drawing_view_tests.rs
+          w23_open_sheet_automatic_and_deferred_updates  crates/engine/src/cmd/drawing_tests.rs
+          w23_open_sheet_tables_balloons_and_dimensions  crates/engine/src/cmd/drawing_table_tests.rs
+          w23_repair_refuses_missing_occurrence_and_preserves_sheet  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_edge_inside_surviving_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_undo_redo_preserves_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repaired_dimension_survives_save_reopen_and_svg_export  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_accepts_ids_and_independent_order  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_rejects_drawing_changes  crates/engine/src/cmd/drawing_dimension_tests.rs
+          workspace_redo_keeps_model_and_drawing_histories_separate  crates/ui-egui/src/drawing_workspace.rs
+          leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own  crates/ui-egui/src/drawing_workspace.rs
+          workspaces_keep_their_own_state_and_model_edits_mark_the_views  crates/ui-egui/src/drawing_workspace.rs
+          a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit  crates/ui-egui/src/drawing_workspace.rs
+          NAMES
+          python3 - <<'PY'
+          import os, pathlib, re
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't351-g3'
+          rows = [line.split() for line in (out / 'expected-tests.txt').read_text().splitlines()]
+          expected = dict(rows)
+          assert len(rows) == len(expected) == 22
+          found = {n: [] for n in expected}
+          for root in ('crates/engine/src', 'crates/engine/tests', 'crates/ui-egui/src', 'crates/ui-egui/tests'):
+              for path in pathlib.Path(root).rglob('*.rs'):
+                  source = path.read_text()
+                  for name in expected:
+                      for _ in re.finditer(r'\bfn\s+' + re.escape(name) + r'\s*\(', source):
+                          found[name].append(str(path))
+          (out / 'test-inventory.txt').write_text('\n'.join(f'{n}: {p}' for n, p in found.items()) + '\n')
+          assert all(p == [expected[n]] for n, p in found.items()), found
+          PY
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf '%s\n' 'PASS: five test-only files, pinned Main, 22 unique names' > "$out/integration.txt"
+      - name: Install pinned Rust, rustfmt and Clippy
+        id: toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+          rustc -Vv > "$RUNNER_TEMP/t351-g3/rustc.txt"
+          cargo -V > "$RUNNER_TEMP/t351-g3/cargo.txt"
+          rustfmt --version > "$RUNNER_TEMP/t351-g3/rustfmt.txt"
+          node --version > "$RUNNER_TEMP/t351-g3/node.txt"
+      - name: Check formatting on fixed Main
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          set +e
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/format.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+      - name: Check native build resources
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          free -h > "$out/pre-build-resources.txt"
+          df -h >> "$out/pre-build-resources.txt"
+          command -v cc
+          command -v c++
+          command -v pkg-config
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t351-g3.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t351-g3.swap"
+            sudo mkswap "$RUNNER_TEMP/t351-g3.swap"
+            sudo swapon "$RUNNER_TEMP/t351-g3.swap"
+          fi
+      - name: Verify pinned UI library manifests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          test "$(git hash-object crates/window-gpu/Cargo.toml)" = 79e30377a56bcc21c6303ffeb2918c97062e17b4
+          test "$(git hash-object crates/viewport-gpu/Cargo.toml)" = 973f3bef3ae972ff3b4d530a130e889f1c5b9e77
+          test "$(git hash-object crates/ui-kit/Cargo.toml)" = 3122635968fce5e2be0783fffacbd12558290c92
+          sha256sum crates/window-gpu/Cargo.toml crates/viewport-gpu/Cargo.toml crates/ui-kit/Cargo.toml > "$out/ui-manifest-sha256.txt"
+      - name: Verify identical F3C candidate and inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          test "$(git rev-parse HEAD^{tree})" = d4bda3e27abb7768385ecb16011932d959de55b6
+          (cd "$out" && printf '%s\n' 'f7663e8c8c86b3a7b68131872dea1954f86017cd38f75d28379a0dd76b94d476  test.patch' '779d193f393c3da156e830b18844957b17c93254164de39de98080dbe42e6ccd  input-sha256.txt' '867890e1d943a3ad070e8b4fc0df358e55706ba6c4f96727693fcbbc85bc3d62  expected-tests.txt' '012f25756accdcc4302a4d2b8ed86ea89ae5175d056e366b27614e8f75f7d026  source.txt' | sha256sum -c -) 2>&1 | tee "$out/f3c-identity-check.txt"
+          sha256sum -c "$out/input-sha256.txt"
+      - name: Restore exact F3C native checkpoint
+        id: restore
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/ci
+          key: t351-f3c-native-ubuntu24-x64-rust1.99.1-9d9bd859-57e19c1c7d5e107c-v1-623babe370632f3940fb783bbcfe27a40c4f71696e0389138ef9707b98c3d346
+          fail-on-cache-miss: true
+      - name: Verify F3C inventory and previous binary checksums
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          printf '%s\n' '${{ steps.restore.outputs.cache-hit }}' > "$out/cache-hit.txt"
+          test "$(cat "$out/cache-hit.txt")" = true
+          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/restored-inventory.txt"
+          test "$(wc -l < "$out/restored-inventory.txt")" = 3682
+          (cd "$out" && printf '%s\n' 'd2a871a582b2bd6ef2332d3c4ef5b7f8e4d163899808b34fdda2787f01e1d113  restored-inventory.txt' | sha256sum -c -) 2>&1 | tee "$out/restore-check.txt"
+          printf '%s\n' 'target/ci/deps/solidcraft_engine-c0890620ec977ce4' > "$out/binary-path.txt"
+          printf '%s\n' '1d4ac6562471ecbece19fba0b6e62c42ad8fbc1d65e8c61b812133d4967d101d  target/ci/deps/solidcraft_engine-c0890620ec977ce4' > "$out/binary-sha256.txt"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/binary-precheck.txt"
+          binary="$(cat "$out/binary-path.txt")"
+          test -x "$binary"
+          test "$(stat -c %s "$binary")" = 1296203144
+          cat > "$out/d1-ui-stable-sha256.txt" <<'HASHES'
+          537759d844984c1b245babbebbe1937d7afe06968b75496e1b59cb9effb641d1  target/ci/deps/libsolidcraft_window_gpu-ffd783561255da6d.rlib
+          c3805584e0a9b53d88b69ef40e6e02dc58f01e2056b3eb370e03186a403ff53a  target/ci/deps/libsolidcraft_viewport_gpu-c4c6e9ac693f81db.rlib
+          24153adac1a3fbc9b310bf5c9f87504f72ddad92323da280f598e9d51d18e491  target/ci/deps/libsolidcraft_ui_kit-09312d573316073d.rlib
+          HASHES
+          sha256sum -c "$out/d1-ui-stable-sha256.txt" 2>&1 | tee "$out/d1-ui-stable-precheck.txt"
+          printf '%s\n' '5ffb9491d1e222af7e4b52744ed6730b860964ea20430aa9727cbb3ed9559fe9  target/ci/deps/libsolidcraft_engine-962a41e41666c338.rlib' > "$out/r1-engine-stable-sha256.txt"
+          sha256sum -c "$out/r1-engine-stable-sha256.txt" 2>&1 | tee "$out/r1-engine-stable-precheck.txt"
+          printf '%s\n' '34b07f00876257176b0877d74bb7cc2de00aee5c9f4623d0160e2f43a0507f70  target/ci/deps/libsolidcraft_engine-61e5efc26e359f8b.rlib' > "$out/d2-engine-variant-sha256.txt"
+          sha256sum -c "$out/d2-engine-variant-sha256.txt" 2>&1 | tee "$out/d2-engine-variant-precheck.txt"
+          cat > "$out/r2a-graphics-stable-sha256.txt" <<'HASHES'
+          365ec007a262b326e904b2c9581a15e5f9189389842e03e060b3db83c8e04a34  target/ci/deps/libsolidcraft_window_gpu-15451ea0e5b3bfaf.rlib
+          4dbb424f5ea87e0a4f53e4a8f16ba1a6e7b99b02e1fc1f8372a7fd6862cb8304  target/ci/deps/libsolidcraft_viewport_gpu-44730139966c6f41.rlib
+          8606f2e00dd72a0ff6519e6d2210f3ab213fe2fb56f2626be8bef28ed58bab3c  target/ci/deps/libsolidcraft_ui_kit-acc7fa522e0ab9df.rlib
+          HASHES
+          sha256sum -c "$out/r2a-graphics-stable-sha256.txt" 2>&1 | tee "$out/r2a-graphics-precheck.txt"
+      - name: Native UI function test prerequisites
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -qx 'install ok installed'; then missing+=("$p"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo timeout 180s apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo timeout 180s apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W -f='${Package} ${Version} ${Status}\n' "${packages[@]}" > "$out/packages.txt"
+          command -v xvfb-run
+          command -v zstd
+          timeout 60s xvfb-run -a glxinfo -B 2>&1 | tee "$out/glxinfo.txt"
+          grep -i 'llvmpipe' "$out/glxinfo.txt"
+      - name: Retrieve exact F3C evidence and verify native executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          zip="$RUNNER_TEMP/t351-f3c-reference.zip"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16393720601/zip' -o "$zip"
+          printf '%s  %s\n' '49f2c5d60d0bd792e288b6baa7cdab68b2fdd2bf4f7b5f26e1baaf21c9914b7e' "$zip" | sha256sum -c - | tee "$out/f3c-reference-check.txt"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root=pathlib.Path.cwd().resolve()
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          out=temp/'t351-g3'
+          with zipfile.ZipFile(temp/'t351-f3c-reference.zip') as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              pairs=[l.split('  ',1) for l in z.read('SHA256SUMS').decode().splitlines()]
+              manifest={p.removeprefix('./'):h for h,p in pairs}
+              assert len(pairs)==len(manifest)==100 and len(names)==len(set(names))==101
+              assert set(manifest)==set(names)-{'SHA256SUMS'}
+              assert all(hashlib.sha256(z.read(p)).hexdigest()==h for p,h in manifest.items())
+              for name in ('source.txt','test.patch','overlay.tsv','input-sha256.txt','expected-tests.txt','test-inventory.txt','ui-manifest-sha256.txt','binary-sha256.txt'):
+                  assert (out/name).read_bytes()==z.read(name),name
+              assert (out/'restored-inventory.txt').read_bytes()==z.read('build-inventory.txt')
+              assert z.read('build.exit')==b'nextest_or_timeout=0\nstdout_tee=0\nstderr_tee=0\n'
+              assert z.read('command.txt')==b'cargo nextest run -p solidcraft-ui-egui --lib --cargo-profile ci --locked --no-run\n'
+              assert z.read('result.txt')==b'PASS: scoped native Nextest UI library build, no function tests run; not full official CI.\n'
+              assert z.read('official-ci-blob.txt').decode().strip()=='b238f2df9600f03451089750273507bda913abde'
+              cache_manifest=z.read('sccache-sha256.txt')
+              assert hashlib.sha256(cache_manifest).hexdigest()=='a2dd420c644c01970bf1b5c337409d662c4b20db238abc409e65b57fe77912d7'
+              assert len(cache_manifest.splitlines())==89
+              (out/'f3c-sccache-sha256.txt').write_bytes(cache_manifest)
+              for name in ('native-ui-path.txt','native-ui-sha256.txt','native-ui-size.txt','native-ui-postsave-check.txt','build.exit','command.txt','result.txt','sccache-build-end.json'):
+                  (out/('f3c-'+name)).write_bytes(z.read(name))
+              for name in ('ui-test-program-path.txt','ui-test-program-sha256.txt','ui-test-program-size.txt','ui-test-program.json'):
+                  (out/('f1-'+name)).write_bytes(z.read(name))
+              for name in ('r2b-ui-extern-sha256.txt','regenerated-sha256.json'):
+                  (out/name).write_bytes(z.read(name))
+          binary='target/ci/deps/solidcraft_ui_egui-40deacc1ab3f7f46'
+          digest='c767f6984d8e7d713ecf98f27517b3cc2445aa74822921bb2d8f78c6ccebfb03'
+          assert (out/'f3c-native-ui-path.txt').read_text().strip()==binary
+          assert (out/'f3c-native-ui-sha256.txt').read_text()==f'{digest}  {binary}\n'
+          assert (out/'f3c-native-ui-postsave-check.txt').read_text()==f'{binary}: OK\n'
+          assert int((out/'f3c-native-ui-size.txt').read_text())==1794774352
+          assert (root/binary).stat().st_size==1794774352 and os.access(root/binary,os.X_OK)
+          for suffix in ('path','sha256','size'):
+              (out/f'ui-test-program-{suffix}.txt').write_bytes((out/f'f3c-native-ui-{suffix}.txt').read_bytes())
+          (out/'ui-test-program.json').write_text(json.dumps({'kind':'native-nextest-build','scope':'solidcraft-ui-egui library tests','profile':'ci','source_run':48517583346,'executable':binary,'size':1794774352,'sha256':digest},indent=2)+'\n')
+          f1='target/ci/w23-f1/solidcraft_ui_egui-40deacc1ab3f7f46'
+          assert (out/'f1-ui-test-program-path.txt').read_text().strip()==f1
+          assert (out/'f1-ui-test-program-sha256.txt').read_text()=='2a85da40fa9ab1ade49988965457095a0efe4a0375aefae0648d7e7f8b2edf36  '+f1+'\n'
+          assert (root/f1).stat().st_size==1794774352 and os.access(root/f1,os.X_OK)
+          # F3C could legitimately rebuild dependencies. Record current bytes
+          # of all 56 reference paths, rather than assume the old digests still apply.
+          deps=(out/'r2b-ui-extern-sha256.txt').read_bytes()
+          assert hashlib.sha256(deps).hexdigest()=='3c509217880629a167a3ab994c37a594b702caccfb26878820ce1171e19f7032'
+          entries=[l.split('  ',1) for l in deps.decode().splitlines()]
+          assert len(entries)==len({p for h,p in entries})==56
+          assert all((root/p).resolve().is_relative_to(root/'target/ci/deps') and (root/p).is_file() for h,p in entries)
+          (out/'native-reference-paths.txt').write_text(''.join(p+'\n' for h,p in entries))
+          generated=root/'target/ci/w23-f1-generated'
+          actual={str(p.relative_to(generated)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(generated.rglob('*')) if p.is_file()}
+          expected=json.loads((out/'regenerated-sha256.json').read_text())
+          assert len(expected)==104 and actual==expected
+          (out/'generated-precheck.txt').write_text('PASS: 104 previous F1 generated files unchanged\n')
+          PY
+          rm -f "$zip"
+          xargs -d '\n' sha256sum < "$out/native-reference-paths.txt" > "$out/native-reference-sha256.txt"
+          test "$(wc -l < "$out/native-reference-sha256.txt")" = 56
+          sha256sum -c "$out/native-reference-sha256.txt" 2>&1 | tee "$out/dependencies-precheck.txt"
+          sha256sum -c "$out/ui-test-program-sha256.txt" 2>&1 | tee "$out/ui-binary-precheck.txt"
+          sha256sum -c "$out/f1-ui-test-program-sha256.txt" 2>&1 | tee "$out/f1-ui-binary-precheck.txt"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/engine-binary-precheck.txt"
+          ldd "$(cat "$out/ui-test-program-path.txt")" | tee "$out/ui-ldd.txt"
+          ldd "$(cat "$out/binary-path.txt")" | tee "$out/engine-ldd.txt"
+          if grep -F 'not found' "$out/ui-ldd.txt" "$out/engine-ldd.txt"; then exit 1; fi
+      - name: Record official affected package scope and strict Clippy command
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          pin=9d9bd859f1bf06067888213a11f5f7bd7320071e
+          test "$(git hash-object .github/workflows/ci.yml)" = b238f2df9600f03451089750273507bda913abde
+          git diff --name-only -z "$pin" HEAD > "$out/changed-paths.nul"
+          cargo metadata --locked --no-deps --format-version 1 > "$out/cargo-metadata.json"
+          python3 -I scripts/ci/affected.py --paths "$out/changed-paths.nul" --metadata "$out/cargo-metadata.json" | tee "$out/affected.txt"
+          python3 -I scripts/ci/affected.py --owners --paths "$out/changed-paths.nul" --metadata "$out/cargo-metadata.json" | tee "$out/owners.txt"
+          grep -Fx 'full=false' "$out/affected.txt"
+          grep -Fx 'packages=solidcraft solidcraft-cli solidcraft-engine solidcraft-gpu solidcraft-mcp solidcraft-ui-egui solidcraft-web' "$out/affected.txt"
+          grep -Fx 'packages=solidcraft-engine solidcraft-ui-egui' "$out/owners.txt"
+          packages="$(sed -n 's/^packages=//p' "$out/affected.txt")"
+          for package in solidcraft-gpu solidcraft-cli solidcraft-mcp; do
+            printf '%s\n' "$packages" | tr ' ' '\n' | grep -Fx "$package"
+          done
+          cargo clippy --version | tee "$out/clippy-version.txt"
+          grep -F 'cargo clippy' .github/workflows/ci.yml > "$out/official-clippy-command.txt"
+          printf '%s\n' 'cargo clippy -p solidcraft-gpu -p solidcraft-cli -p solidcraft-mcp --all-targets --profile ci --locked --message-format=json-render-diagnostics -- -D warnings' > "$out/command.txt"
+      - name: Set up compiler cache version used in native CI
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact G2 compiler cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /home/runner/.cache/sccache-w23
+          key: t351-g2-sccache-v0160-ubuntu24-x64-rust1991-9d9bd859
+          fail-on-cache-miss: true
+      - name: Verify all 759 G2 compiler cache entries before server start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          zip="$RUNNER_TEMP/t351-g2-reference.zip"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16402704344/zip' -o "$zip"
+          printf '%s  %s\n' '238ba2032aef660235e3aa954e1381be90b8badd4b89e41c15300e960c800f97' "$zip" | sha256sum -c - | tee "$out/g2-reference-check.txt"
+          python3 - <<'PY'
+          import hashlib, os, pathlib, re, zipfile
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          out=temp/'t351-g3'
+          with zipfile.ZipFile(temp/'t351-g2-reference.zip') as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              pairs=[l.split('  ',1) for l in z.read('SHA256SUMS').decode().splitlines()]
+              manifest={p.removeprefix('./'):h for h,p in pairs}
+              assert len(pairs)==len(manifest)==111 and len(names)==len(set(names))==112
+              assert set(manifest)==set(names)-{'SHA256SUMS'}
+              assert all(hashlib.sha256(z.read(p)).hexdigest()==h for p,h in manifest.items())
+              for name in ('source.txt','test.patch','overlay.tsv','input-sha256.txt','expected-tests.txt','test-inventory.txt','ui-manifest-sha256.txt','binary-sha256.txt','ui-test-program-sha256.txt','f1-ui-test-program-sha256.txt','restored-inventory.txt','affected.txt','owners.txt','clippy-version.txt'):
+                  assert (out/name).read_bytes()==z.read(name), name
+              assert z.read('build.exit')==b'clippy_or_timeout=0\nstdout_tee=0\nstderr_tee=0\n'
+              assert z.read('result.txt')==b'PASS: UI Clippy all targets with -D warnings; five other affected packages remain open\n'
+              hashes=z.read('sccache-sha256.txt')
+              assert hashlib.sha256(hashes).hexdigest()=='ab3bb193f6ae9dbaa465c4d450b54a0a4540220a21ce9f05d704408d282144f3'
+              lines=hashes.decode().splitlines()
+              assert len(lines)==len(set(lines))==759
+              assert all(re.fullmatch(r'[0-9a-f]{64}  \./[0-9a-f]/[0-9a-f]/[0-9a-f]{64}',l) for l in lines)
+              (out/'g2-sccache-sha256.txt').write_bytes(hashes)
+          PY
+          (cd "$SCCACHE_DIR" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$out/restored-sccache-sha256.txt"
+          cmp "$out/g2-sccache-sha256.txt" "$out/restored-sccache-sha256.txt"
+          (cd "$SCCACHE_DIR" && sha256sum -c "$out/g2-sccache-sha256.txt") | tee "$out/restored-sccache-check.txt"
+          test "$(wc -l < "$out/restored-sccache-check.txt")" = 759
+          rm -f "$zip"
+          sccache --version | tee "$out/sccache-version.txt"
+          grep -F '0.16.0' "$out/sccache-version.txt"
+          test "$SCCACHE_IDLE_TIMEOUT" = 0
+          sccache --start-server
+          sccache --zero-stats
+          sccache --show-stats | tee "$out/sccache-before.txt"
+      - name: Seal pre-build evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t351-g3"
+          find . -type f ! -name SHA256SUMS ! -path './drafts/*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: t351-g3-prebuild
+          path: |
+            ${{ runner.temp }}/t351-g3
+            !${{ runner.temp }}/t351-g3/drafts/**
+          if-no-files-found: error
+          retention-days: 7
+      - name: Bounded strict GPU CLI MCP Clippy all-targets
+        id: build
+        env:
+          RUSTC_WRAPPER: sccache
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          (
+            while true; do
+              date -u +%FT%TZ
+              free -m
+              df -h .
+              ps -eo pid,ppid,comm,etime,pcpu,rss --sort=-rss | sed -n '1,16p'
+              {
+                date -u +%FT%TZ
+                stats_rc=0
+                timeout 5s sccache --show-stats --stats-format json || stats_rc=$?
+                printf 'stats_exit=%s\n' "$stats_rc"
+              } >> "$out/sccache-during-build.log" 2>&1
+              sleep 30
+            done
+          ) > "$out/build-resources.log" 2>&1 &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          fifo="$RUNNER_TEMP/t351-g3.stderr"
+          mkfifo "$fifo"
+          tee "$out/build.stderr.log" < "$fifo" >&2 &
+          stderr_pid=$!
+          start=$(date +%s)
+          set +e
+          timeout --signal=TERM --kill-after=20s 20m cargo clippy -p solidcraft-gpu -p solidcraft-cli -p solidcraft-mcp --all-targets --profile ci --locked --message-format=json-render-diagnostics -- -D warnings 2> "$fifo" | tee "$out/build.stdout.log"
+          codes=("${PIPESTATUS[@]}")
+          wait "$stderr_pid"
+          stderr_code=$?
+          set -e
+          kill "$sampler" 2>/dev/null || true
+          wait "$sampler" 2>/dev/null || true
+          trap - EXIT
+          rm -f "$fifo"
+          printf 'clippy_or_timeout=%s\nstdout_tee=%s\nstderr_tee=%s\n' "${codes[0]}" "${codes[1]}" "$stderr_code" > "$out/build.exit"
+          printf '%s\n' "$(( $(date +%s) - start ))" > "$out/build-elapsed-seconds.txt"
+          set +e
+          timeout 10s sccache --show-stats --stats-format json > "$out/sccache-build-end.json" 2> "$out/sccache-build-end.stderr"
+          stats_rc=$?
+          set -e
+          printf 'stats_exit=%s\n' "$stats_rc" > "$out/sccache-build-end.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+          test "$stderr_code" = 0
+      - name: Verify immutable source and three previously accepted test executables
+        id: integrity
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          sha256sum -c "$out/input-sha256.txt" 2>&1 | tee "$out/final-source-check.txt"
+          sha256sum -c "$out/ui-manifest-sha256.txt" 2>&1 | tee "$out/ui-manifest-postcheck.txt"
+          for file in binary-sha256.txt ui-test-program-sha256.txt f1-ui-test-program-sha256.txt; do
+            sha256sum -c "$out/$file" 2>&1 | tee "$out/$file.postcheck"
+          done
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = d4bda3e27abb7768385ecb16011932d959de55b6
+          find target/ci/deps -maxdepth 1 -type f -printf '%f %s\n' | sort > "$out/clippy-inventory.txt"
+      - name: Verify successful Clippy completion and actual GPU CLI MCP targets
+        if: always() && !cancelled() && steps.build.outcome == 'success' && steps.integrity.outcome == 'success'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          python3 - <<'PY'
+          import json, os, pathlib
+          out=pathlib.Path(os.environ['RUNNER_TEMP'])/'t351-g3'
+          rows=[json.loads(line) for line in (out/'build.stdout.log').read_text().splitlines() if line.strip()]
+          end=[r for r in rows if r.get('reason')=='build-finished']
+          assert len(end)==1 and end[0].get('success') is True, end
+          assert not any(r.get('reason')=='compiler-message' and r.get('message',{}).get('level') in {'error','failure-note'} for r in rows)
+          packages={p['name']:p for p in json.loads((out/'cargo-metadata.json').read_text())['packages']}
+          selected={'solidcraft-gpu':91,'solidcraft-cli':9,'solidcraft-mcp':2}
+          evidence={}
+          for name,count in selected.items():
+              p=packages[name]
+              assert len(p['targets'])==count, (name,len(p['targets']))
+              actual=[r for r in rows if r.get('reason')=='compiler-artifact' and r.get('package_id')==p['id']]
+              assert actual, name
+              assert any('lib' in r['target']['kind'] and r['profile']['test'] is True for r in actual),name
+              assert any('lib' in r['target']['kind'] and r['profile']['test'] is False for r in actual),name
+              enabled={f for r in actual for f in r.get('features',[])}
+              def key(t): return (t['name'],tuple(t['kind']))
+              expected={key(t) for t in p['targets'] if set(t.get('required-features',[]))<=enabled}
+              seen={key(r['target']) for r in actual}
+              assert expected<=seen,(name,sorted(expected-seen))
+              evidence[name]={'declared_targets':count,'expected_enabled_targets':len(expected),'actual_unique_targets':len(seen),'actual_artifact_records':len(actual),'enabled_features':sorted(enabled),'artifacts':actual}
+          (out/'group-clippy-targets.json').write_text(json.dumps(evidence,indent=2)+'\n')
+          (out/'clippy-diagnostics.json').write_text(json.dumps([r for r in rows if r.get('reason')=='compiler-message'],indent=2)+'\n')
+          PY
+          printf '%s\n' 'PASS: GPU CLI MCP Clippy all targets with -D warnings; application and web remain open' > "$out/result.txt"
+      - name: Record optional compiler-cache checkpoint independently
+        id: compiler_cache
+        if: always() && !cancelled() && steps.build.outcome != 'skipped'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          set +e
+          timeout 60s sccache --show-stats > "$out/sccache-after.txt" 2> "$out/sccache-after.stderr"
+          text_rc=$?
+          timeout 60s sccache --show-stats --stats-format json > "$out/sccache-after.json" 2> "$out/sccache-after-json.stderr"
+          json_rc=$?
+          timeout 60s sccache --stop-server > "$out/sccache-stop.txt" 2> "$out/sccache-stop.stderr"
+          stop_rc=$?
+          set -e
+          printf 'text_stats=%s\njson_stats=%s\nstop_server=%s\n' "$text_rc" "$json_rc" "$stop_rc" > "$out/sccache-cleanup.exit"
+          cat "$out/sccache-after.txt" "$out/sccache-stop.txt" "$out/sccache-stop.stderr"
+          if [ "$text_rc" != 0 ] || [ "$json_rc" != 0 ]; then
+            echo '::warning::Compiler-cache statistics unavailable; Clippy acceptance is separate.'
+          fi
+          if [ "$stop_rc" != 0 ]; then
+            printf '%s\n' 'NOT SAVED: compiler cache server shutdown not confirmed' > "$out/compiler-cache-status.txt"
+            printf 'ready=false\n' >> "$GITHUB_OUTPUT"
+            echo '::warning::Compiler-cache shutdown not confirmed; optional compiler-cache save skipped.'
+            exit 0
+          fi
+          (cd "$SCCACHE_DIR" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$out/sccache-sha256.txt"
+          du -sb "$SCCACHE_DIR" > "$out/sccache-size.txt"
+          if test -s "$out/sccache-sha256.txt"; then
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'READY: server stopped and cache-file digests recorded; cache save outcome recorded by its own step' > "$out/compiler-cache-status.txt"
+          else
+            printf 'ready=false\n' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'NOT SAVED: no compiler-cache entries' > "$out/compiler-cache-status.txt"
+          fi
+      - name: Save separate content-addressed compiler cache
+        if: always() && !cancelled() && steps.compiler_cache.outputs.ready == 'true' && steps.integrity.outcome == 'success'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /home/runner/.cache/sccache-w23
+          key: t351-g3-sccache-v0160-ubuntu24-x64-rust1991-9d9bd859
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t351-g3"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > resources.txt
+          df -h >> resources.txt
+          printf '%s\n' 'GPU CLI MCP Clippy all-targets only; no functional tests executed. A timeout is a failed lint run. Compiler cache is a separate checkpoint; no native target cache overwrite.' > scope.txt
+          find . -type f ! -name SHA256SUMS ! -path './drafts/*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          rm -rf "$out/drafts"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled()
+        with:
+          name: t351-g3-results
+          path: ${{ runner.temp }}/t351-g3
+          if-no-files-found: error
+          retention-days: 7
