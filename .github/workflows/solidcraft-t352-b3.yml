@@ -1,0 +1,48 @@
+name: SolidCraft T352-B3 - official repository checks 14-21
+on:
+  push:
+    branches:
+      - tests/solidcraft-t351-b1
+    paths:
+      - .github/workflows/solidcraft-t352-b3.yml
+permissions:
+  contents: read
+jobs:
+  repo_checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable validation script
+        run: |
+          mkdir -p "$RUNNER_TEMP/t352-b3"
+          cp tests/fixtures/t352-b3/check.sh "$RUNNER_TEMP/t352-b3/check.sh"
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Reconstruct accepted tree and run official checks
+        run: bash "$RUNNER_TEMP/t352-b3/check.sh"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t352-b3"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > resources.txt
+          df -h >> resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled()
+        with:
+          name: t352-b3-results
+          path: ${{ runner.temp }}/t352-b3
+          if-no-files-found: error
+          retention-days: 7
