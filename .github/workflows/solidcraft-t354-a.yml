@@ -1,4 +1,4 @@
-name: SolidCraft T354-A - Pinned test-only integration
+name: SolidCraft T354-A-R1 - Pinned test-only integration
 on:
   push:
     branches:
@@ -22,7 +22,7 @@ jobs:
           mkdir -p "$out"
           cp tests/fixtures/t354-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
           cd "$out"
-          printf '%s\n' '72158d2c8cad5343fcd40119056fc0c3bdc287db02f72c92439d4833bc2bedeb  check.sh' '34868a1c79a89421d1aa3704a4ceef834d7e4c56d4b90c43fc916734ebb29a7e  verify.py' | sha256sum -c -
+          printf '%s\n' 'df17fb11a131541474bdadc4bd5c438d2f4849c2798bfbc93c312855e973aa5a  check.sh' '34868a1c79a89421d1aa3704a4ceef834d7e4c56d4b90c43fc916734ebb29a7e  verify.py' | sha256sum -c -
           free -h > initial-resources.txt
           df -h >> initial-resources.txt
       - name: Reconstruct and verify pinned candidate

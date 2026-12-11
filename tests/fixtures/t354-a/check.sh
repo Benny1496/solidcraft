@@ -17,7 +17,7 @@ case "$1" in
 preflight)
   git rev-parse HEAD > "$out/workflow-source.txt"
   cd "$out"
-  printf '%s\n' '3dc60562c5b77052690dd1b8f17ada25d019ecb9f9fcbab637072f24251c8473  candidate.patch' '539f7cfa069e167e7e452779f8c56ba482e9c8482e229178632016e35a634936  original.patch' '433f5cfe5e4151c9eeb7db60cd64ef77aa14e795241aadc8bb35079c596b9351  inputs.json' > input-manifest.sha256
+  printf '%s\n' 'dededef9eb8dd78537a3ba125c2f823fe10263b2cdbdb3d94389ca23641fc348  candidate.patch' '539f7cfa069e167e7e452779f8c56ba482e9c8482e229178632016e35a634936  original.patch' '433f5cfe5e4151c9eeb7db60cd64ef77aa14e795241aadc8bb35079c596b9351  inputs.json' > input-manifest.sha256
   run_gate inputs sha256sum -c input-manifest.sha256
   cd "$GITHUB_WORKSPACE"
   run_gate fetch timeout --signal=TERM --kill-after=20s 8m git fetch --depth=2 --no-tags https://github.com/tangency-labs/solidcraft.git "$pin"

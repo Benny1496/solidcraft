@@ -7,7 +7,7 @@ diff --git a/crates/engine/src/cmd/drawing_dimension_tests.rs b/crates/engine/sr
  use std::collections::BTreeSet;
  
  use cad_values::{Vec2, Vec3};
-@@ -5252,3 +5253,440 @@
+@@ -5252,6 +5253,443 @@
          .to_string();
      assert!(note_err.contains("end-on"), "{note_err}");
  }
@@ -448,6 +448,9 @@ diff --git a/crates/engine/src/cmd/drawing_dimension_tests.rs b/crates/engine/sr
 +        assert!(!w23_same_svg(a, &changed), "{changed}");
 +    }
 +}
+ 
+ /// #30320: the issue's dome, a profile on YZ whose spline side starts on the axis (from (0, 0)
+ /// through (4, 0) and (8, 2) to (12, 5), then up to (12, 8), across to (0, 8) and down the axis),
 diff --git a/crates/engine/src/cmd/drawing_table_tests.rs b/crates/engine/src/cmd/drawing_table_tests.rs
 --- a/crates/engine/src/cmd/drawing_table_tests.rs
 +++ b/crates/engine/src/cmd/drawing_table_tests.rs
