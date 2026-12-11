@@ -1,0 +1,96 @@
+name: SolidCraft T354-B1 - Affected repository checks
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t354-b1.yml
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t354-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
+          cd "$out"
+          printf '%s\n' 'df17fb11a131541474bdadc4bd5c438d2f4849c2798bfbc93c312855e973aa5a  check.sh' '34868a1c79a89421d1aa3704a4ceef834d7e4c56d4b90c43fc916734ebb29a7e  verify.py' | sha256sum -c -
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t354-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t354-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-b1-preflight
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Run official attribution, dependency layer and translation checks
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+          RUSTUP_TOOLCHAIN: '1.99.1'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          tree=2aa6ba8420f0cc35d5de4f9a0b714d785e27baa4
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          rustc -Vv > "$out/rustc.txt"
+          cargo -V > "$out/cargo.txt"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          fail=0
+          gate() {
+            local name="$1" budget="$2" rc=0 start
+            shift 2
+            start=$(date +%s)
+            timeout --signal=TERM --kill-after=20s "$budget" "$@" > "$out/$name.stdout.log" 2> "$out/$name.stderr.log" || rc=$?
+            printf '%s\t%s\t%s\n' "$name" "$rc" "$(( $(date +%s) - start ))" >> "$out/group-summary.tsv"
+            cat "$out/$name.stdout.log"
+            cat "$out/$name.stderr.log" >&2
+            if [ "$rc" != 0 ]; then fail=1; fi
+          }
+          gate assets 8m cargo xtask assets
+          gate layers 6m cargo xtask layers
+          gate translations 6m cargo xtask i18n --check --no-registry
+          sha256sum -c "$out/source-sha256.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$fail" = 0
+          printf '%s\n' 'PASS: three targeted official repository checks' > "$out/result.txt"
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-b1-results
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
