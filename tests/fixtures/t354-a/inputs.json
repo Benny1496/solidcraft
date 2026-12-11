@@ -1,0 +1,197 @@
+{
+  "base": "44480b7eb9fac98a2be3b4cbd3c73fe49b0f1aa3",
+  "previous_base": "f9317d66df514a36107da10785c8dd7bbae1b2f1",
+  "patch_sha256": "3dc60562c5b77052690dd1b8f17ada25d019ecb9f9fcbab637072f24251c8473",
+  "original_patch_sha256": "539f7cfa069e167e7e452779f8c56ba482e9c8482e229178632016e35a634936",
+  "files": [
+    {
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs",
+      "base_blob": "88022c3da8997a7c0dacb1f64b6e3b9f62d0bb5b",
+      "base_sha256": "5c7f313d1769200eeb132f2b7652d69b3ed40ed65a7105f952ad48e832261bde",
+      "sha256": "649fad947033b56255a3a9ffa7444061febd4559bc9064b2db7688522898c7cc",
+      "hunks": 2
+    },
+    {
+      "path": "crates/engine/src/cmd/drawing_table_tests.rs",
+      "base_blob": "1ef4ae8db0907b9f0427685b0c76321a133f6b3d",
+      "base_sha256": "3eb464fdb36f24edd04fe44d0ab008544d2e364eac7ead056235b6546e6433e5",
+      "sha256": "657d76f172aa1799000d0c8f2b1d53747c0fb469adede6b15aa4d8f78a9c039b",
+      "hunks": 3
+    },
+    {
+      "path": "crates/engine/src/cmd/drawing_tests.rs",
+      "base_blob": "cdd913b5f2d5c84261ead52d4fee3ec0911189e9",
+      "base_sha256": "21c7fd45c21830cb80d3fd345fee19fdaf1612f15e389c00ccb04932e7137736",
+      "sha256": "d02339758c38698b31dfdb00f9865317b6ea4b3f187393295199132d34c33066",
+      "hunks": 2
+    },
+    {
+      "path": "crates/engine/src/tests.rs",
+      "base_blob": "e205da9255c0fdae0db3cf296a5f4d6decdc589d",
+      "base_sha256": "5b2b236a4719e3f1779eea13e84250d4399ed4257995bc416a4c5cf5da534085",
+      "sha256": "0ef39115ae075341dcb36a2eb56c0402aa899808f8ff4613c04fda069ec9dbae",
+      "hunks": 1
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "base_blob": "738be97cd394d3b30a68cb91f89deea83a4216ce",
+      "base_sha256": "786060beb3914e791192433dcdf389a2fe901466edcb857969f89af52878ae87",
+      "sha256": "0a3ee6a51947aeb452e147a6ce3fe68e2cb206274ec8de4a7983c32c7a8e23b4",
+      "hunks": 1
+    }
+  ],
+  "reference_files": [
+    {
+      "path": "crates/engine/src/cmd/bom_tests.rs",
+      "blob": "daa56047b145e794de9d83ce00ab54ab1c3dda05",
+      "sha256": "4fdea526f3dddd86b6e4fcebcd0d18a6424ec462f71dcaf30d13f676e93d5a64"
+    },
+    {
+      "path": "crates/engine/src/cmd/drawing_balloon_tests.rs",
+      "blob": "550993d7486995f89fefdb5960a5aca043dc31f7",
+      "sha256": "627df8f845a1ab1aafd104501ff08c8b847a3ea0f40011ae53d23b52eb48a253"
+    },
+    {
+      "path": "crates/engine/src/cmd/drawing_view_tests.rs",
+      "blob": "dca5b56b1f884cfe57673037e3e5f402e2fb0df5",
+      "sha256": "e8f98533b9f471ee21e9526245e5855fbaad666a7aee19edc3e73b0ed2dff777"
+    }
+  ],
+  "pins": {
+    "Cargo.lock": "874e94913f346006cf6c037efb1280744c118a2b",
+    "Cargo.toml": "b0dbeabe8e76081c5d592cbff6361e7e62a77b8e",
+    "rust-toolchain.toml": "11983125a16416ca95bec2898d33cf65a94fe42c",
+    ".config/nextest.toml": "14efd2203e78ecb5c5f6bfee9017edd6fd59b62c",
+    ".github/workflows/ci.yml": "af8cd70979a92ff6df6a7760393ac3e12872c530",
+    "scripts/ci/affected.py": "46ba836b08a0193c6b108d05f26f0b827e219def",
+    "crates/engine/Cargo.toml": "26ef45850ddcad43ba1098ecce7402e72aca5f4b",
+    "crates/ui-egui/Cargo.toml": "e8cbe30c12a53cbdaa1f0ef18a36222a898cc6fc",
+    "crates/engine-cam/Cargo.toml": "257f4a062e194017a7ea728907ecc22759f644f5",
+    "crates/gpu/Cargo.toml": "d3e0f56b8a2e3e897ac3d896cbd6fde1a59ca412",
+    "crates/mcp/Cargo.toml": "9c90e9576c9a28ff0b93ec9db77c8b85d5acce7f",
+    "apps/solidcraft-cli/Cargo.toml": "051c94f88681849e80bfa200a515b2d5d1dab03e",
+    "apps/solidcraft/Cargo.toml": "0b7bb42df8887ee6d7349b627113fbe71c0eae4e",
+    "apps/solidcraft-web/Cargo.toml": "d1cbfc44e8f8439fab244d5654cd9dd38c03deb3",
+    "crates/window-gpu/Cargo.toml": "79e30377a56bcc21c6303ffeb2918c97062e17b4",
+    "crates/viewport-gpu/Cargo.toml": "973f3bef3ae972ff3b4d530a130e889f1c5b9e77",
+    "crates/ui-kit/Cargo.toml": "3122635968fce5e2be0783fffacbd12558290c92",
+    ".cargo/config.toml": "ea6a84aaab12db95651652fb020d389e6f4687af"
+  },
+  "inventory": [
+    {
+      "name": "w23_open_sheet_automatic_and_deferred_updates",
+      "path": "crates/engine/src/cmd/drawing_tests.rs"
+    },
+    {
+      "name": "w23_repair_refuses_missing_occurrence_and_preserves_sheet",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repair_edge_inside_surviving_occurrence",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repair_undo_redo_preserves_occurrence",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repaired_dimension_survives_save_reopen_and_svg_export",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_svg_comparison_accepts_ids_and_independent_order",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_svg_comparison_rejects_drawing_changes",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model",
+      "path": "crates/engine/src/cmd/drawing_table_tests.rs"
+    },
+    {
+      "name": "the_open_assembly_sheet_follows_a_deleted_holder",
+      "path": "crates/engine/src/cmd/drawing_table_tests.rs"
+    },
+    {
+      "name": "w23_open_sheet_tables_balloons_and_dimensions",
+      "path": "crates/engine/src/cmd/drawing_table_tests.rs"
+    },
+    {
+      "name": "workspace_redo_keeps_model_and_drawing_histories_separate",
+      "path": "crates/ui-egui/src/drawing_workspace.rs"
+    },
+    {
+      "name": "leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own",
+      "path": "crates/ui-egui/src/drawing_workspace.rs"
+    },
+    {
+      "name": "workspaces_keep_their_own_state_and_model_edits_mark_the_views",
+      "path": "crates/ui-egui/src/drawing_workspace.rs"
+    },
+    {
+      "name": "a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit",
+      "path": "crates/ui-egui/src/drawing_workspace.rs"
+    },
+    {
+      "name": "the_assembly_sheets_parts_list_matches_the_hand_counts",
+      "path": "crates/engine/src/cmd/bom_tests.rs"
+    },
+    {
+      "name": "the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening",
+      "path": "crates/engine/src/cmd/bom_tests.rs"
+    },
+    {
+      "name": "a_purchased_screw_keeps_the_assembly_sheets_counts",
+      "path": "crates/engine/src/cmd/bom_tests.rs"
+    },
+    {
+      "name": "a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level",
+      "path": "crates/engine/src/cmd/bom_tests.rs"
+    },
+    {
+      "name": "balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay",
+      "path": "crates/engine/src/cmd/drawing_balloon_tests.rs"
+    },
+    {
+      "name": "balloons_on_the_assembly_sheet_read_their_holders_row",
+      "path": "crates/engine/src/cmd/drawing_balloon_tests.rs"
+    },
+    {
+      "name": "the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder",
+      "path": "crates/engine/src/cmd/drawing_balloon_tests.rs"
+    },
+    {
+      "name": "the_assembly_sheets_views_keep_what_they_show_through_the_model",
+      "path": "crates/engine/src/cmd/drawing_view_tests.rs"
+    }
+  ],
+  "helpers": {
+    "w23_assert_assembly_annotations": [
+      "crates/engine/src/cmd/drawing_table_tests.rs"
+    ],
+    "w23_add_parts_list": [
+      "crates/engine/src/tests.rs"
+    ],
+    "w23_assert_table_on_paper": [
+      "crates/engine/src/tests.rs"
+    ]
+  },
+  "expected_owners": [
+    "solidcraft-engine",
+    "solidcraft-ui-egui"
+  ],
+  "predicted_affected": [
+    "solidcraft",
+    "solidcraft-cli",
+    "solidcraft-engine",
+    "solidcraft-engine-app",
+    "solidcraft-engine-cam",
+    "solidcraft-gpu",
+    "solidcraft-mcp",
+    "solidcraft-ui-egui",
+    "solidcraft-web"
+  ],
+  "scope_note": "Cargo.lock no-source reverse dependencies; provisional, actual official affected.py on cargo metadata is authoritative"
+}
