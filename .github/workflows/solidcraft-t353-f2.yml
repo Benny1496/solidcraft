@@ -1,0 +1,123 @@
+name: SolidCraft T353-F2 - Strict UI package Clippy
+on:
+  push:
+    branches:
+      - tests/solidcraft-t351-b1
+    paths:
+      - .github/workflows/solidcraft-t353-f2.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ui_clippy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      SCCACHE_DIR: /home/runner/.cache/sccache-t352
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable validation script
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t353-f2"
+          cp tests/fixtures/t353-f2/check.sh "$RUNNER_TEMP/t353-f2/check.sh"
+          printf '%s  %s\n' 'b83b80236dec01e1162375772b854d28f590f1360e19080e9950325a755eae66' "$RUNNER_TEMP/t353-f2/check.sh" | sha256sum -c -
+      - name: Download exact D3D reference evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --retry 3 --max-time 60 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16511295837/zip' -o "$RUNNER_TEMP/t353-f2/reference.zip"
+          printf '%s  %s\n' '9df3a869fb59d68a169524514af5d8d745cdb67440e9d6a27a7d9adfab159188' "$RUNNER_TEMP/t353-f2/reference.zip" | sha256sum -c -
+      - name: Install pinned Rust, rustfmt and Clippy
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact verified D3D checkpoint
+        id: seed
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t352
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t353-d3d-ubuntu24-x64-rust1991-f9317d66-539f7cfa-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Reconstruct candidate and verify UI scope
+        id: preflight
+        env:
+          SEED_CACHE_HIT: ${{ steps.seed.outputs.cache-hit }}
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" preflight
+      - name: Prepare isolated compiler cache replacement
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" seed_prepare
+      - name: Restore exact verified F1 compiler checkpoint
+        id: f1_seed
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /home/runner/.cache/sccache-t352
+          key: t353-f1-sccache-ubuntu24-x64-rust1991-f9317d66-539f7cfa-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Verify all F1 compiler cache hashes
+        env:
+          F1_CACHE_HIT: ${{ steps.f1_seed.outputs.cache-hit }}
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" seed_verify
+      - name: Seal pre-Clippy evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t353-f2"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload pre-Clippy evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: t353-f2-preflight
+          path: ${{ runner.temp }}/t353-f2
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run bounded UI Clippy
+        id: lint
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" lint
+      - name: Verify preserved inputs and compiler cache
+        id: integrity
+        if: always() && !cancelled() && steps.preflight.outcome == 'success' && steps.lint.outcome != 'skipped'
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" integrity
+      - name: Verify strict Clippy and enabled target coverage
+        id: acceptance
+        if: always() && !cancelled() && steps.integrity.outcome == 'success'
+        run: bash "$RUNNER_TEMP/t353-f2/check.sh" acceptance
+      - name: Save separate verified compiler-only checkpoint
+        if: always() && !cancelled() && steps.integrity.outputs.ready == 'true' && (steps.acceptance.outcome == 'success' || steps.integrity.outputs.timed_out == 'true')
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: /home/runner/.cache/sccache-t352
+          key: t353-f2-sccache-ubuntu24-x64-rust1991-f9317d66-539f7cfa-sccache0160-v1
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t353-f2"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > resources.txt
+          df -h >> resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled()
+        with:
+          name: t353-f2-results
+          path: ${{ runner.temp }}/t353-f2
+          if-no-files-found: error
+          retention-days: 7
