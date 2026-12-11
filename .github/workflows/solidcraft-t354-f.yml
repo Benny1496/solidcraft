@@ -1,0 +1,109 @@
+name: SolidCraft T354-F - Execute four W23 native UI regression tests
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t354-f.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t354-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
+          cp tests/fixtures/t354-f/verify-restore.sh "$out/verify-restore.sh"
+          cd "$out"
+          printf '%s\n' 'b0ec8f8a62b8fcfda76f597264131907c73bb7d7b2942e5aaa2d02b196409919  verify-restore.sh' | sha256sum -c -
+          printf '%s\n' 'df17fb11a131541474bdadc4bd5c438d2f4849c2798bfbc93c312855e973aa5a  check.sh' '34868a1c79a89421d1aa3704a4ceef834d7e4c56d4b90c43fc916734ebb29a7e  verify.py' | sha256sum -c -
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t354-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t354-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-f-preflight
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Native function test prerequisites
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -qx 'install ok installed'; then missing+=("$p"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W -f='${Package} ${Version} ${Status}\n' "${packages[@]}" > "$out/packages.txt"
+          command -v xvfb-run
+          command -v zstd
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t354-f.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t354-f.swap"
+            sudo mkswap "$RUNNER_TEMP/t354-f.swap"
+            sudo swapon "$RUNNER_TEMP/t354-f.swap"
+          fi
+      - name: Restore exact verified E3D checkpoint
+        id: e3d
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t354
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t354-e3d-ubuntu24-x64-rust1991-44480b7e-2aa6ba84-sccache0160-v1
+      - name: Download E3D reference evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --retry 2 --max-time 60 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16584110756/zip' -o "$RUNNER_TEMP/t354-a/e3d-reference.zip"
+      - name: Verify restored checkpoint and run four native UI tests
+        env:
+          E3D_CACHE_HIT: ${{ steps.e3d.outputs.cache-hit }}
+          SCCACHE_DIR: /home/runner/.cache/sccache-t354
+        run: bash "$RUNNER_TEMP/t354-a/verify-restore.sh"
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-f-results
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
