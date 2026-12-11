@@ -1,0 +1,252 @@
+name: SolidCraft T354-D - Execute 18 W23 Engine regression tests
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t354-d.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t354-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
+          cp tests/fixtures/t354-d/verify-restore.sh "$out/verify-restore.sh"
+          cd "$out"
+          printf '%s\n' '8c5a50cdcabcb5d2979940da276b39f191df8aa12a9f082a373c3fed019a5520  verify-restore.sh' | sha256sum -c -
+          printf '%s\n' 'df17fb11a131541474bdadc4bd5c438d2f4849c2798bfbc93c312855e973aa5a  check.sh' '34868a1c79a89421d1aa3704a4ceef834d7e4c56d4b90c43fc916734ebb29a7e  verify.py' | sha256sum -c -
+          cat > "$out/expected-tests.txt" <<'NAMES'
+          the_assembly_sheets_parts_list_matches_the_hand_counts  crates/engine/src/cmd/bom_tests.rs
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening  crates/engine/src/cmd/bom_tests.rs
+          a_purchased_screw_keeps_the_assembly_sheets_counts  crates/engine/src/cmd/bom_tests.rs
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level  crates/engine/src/cmd/bom_tests.rs
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay  crates/engine/src/cmd/drawing_balloon_tests.rs
+          balloons_on_the_assembly_sheet_read_their_holders_row  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder  crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model  crates/engine/src/cmd/drawing_table_tests.rs
+          the_open_assembly_sheet_follows_a_deleted_holder  crates/engine/src/cmd/drawing_table_tests.rs
+          the_assembly_sheets_views_keep_what_they_show_through_the_model  crates/engine/src/cmd/drawing_view_tests.rs
+          w23_open_sheet_automatic_and_deferred_updates  crates/engine/src/cmd/drawing_tests.rs
+          w23_open_sheet_tables_balloons_and_dimensions  crates/engine/src/cmd/drawing_table_tests.rs
+          w23_repair_refuses_missing_occurrence_and_preserves_sheet  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_edge_inside_surviving_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repair_undo_redo_preserves_occurrence  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_repaired_dimension_survives_save_reopen_and_svg_export  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_accepts_ids_and_independent_order  crates/engine/src/cmd/drawing_dimension_tests.rs
+          w23_svg_comparison_rejects_drawing_changes  crates/engine/src/cmd/drawing_dimension_tests.rs
+          workspace_redo_keeps_model_and_drawing_histories_separate  crates/ui-egui/src/drawing_workspace.rs
+          leaving_drawing_keeps_the_drawing_open_and_each_workspace_undoes_its_own  crates/ui-egui/src/drawing_workspace.rs
+          workspaces_keep_their_own_state_and_model_edits_mark_the_views  crates/ui-egui/src/drawing_workspace.rs
+          a_sheet_sketch_stays_open_when_leaving_drawing_then_finishes_before_a_model_edit  crates/ui-egui/src/drawing_workspace.rs
+          NAMES
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t354-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t354-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-d-preflight
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Native function test prerequisites
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -qx 'install ok installed'; then missing+=("$p"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W -f='${Package} ${Version} ${Status}\n' "${packages[@]}" > "$out/packages.txt"
+          command -v xvfb-run
+          command -v zstd
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t354-d.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t354-d.swap"
+            sudo mkswap "$RUNNER_TEMP/t354-d.swap"
+            sudo swapon "$RUNNER_TEMP/t354-d.swap"
+          fi
+      - name: Restore exact verified C4 checkpoint
+        id: c4
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t354
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t354-c4-ubuntu24-x64-rust1991-44480b7e-2aa6ba84-sccache0160-v1
+      - name: Download C4 reference evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --retry 2 --max-time 60 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16567177442/zip' -o "$RUNNER_TEMP/t354-a/c4-reference.zip"
+      - name: Verify exact restored checkpoint and test program
+        env:
+          C4_CACHE_HIT: ${{ steps.c4.outputs.cache-hit }}
+          SCCACHE_DIR: /home/runner/.cache/sccache-t354
+        run: bash "$RUNNER_TEMP/t354-a/verify-restore.sh"
+      - name: Verify all 18 full harness identities and execute exact tests under Xvfb
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          set +e
+          xvfb-run -a python3 -u - <<'PY' 2>&1 | tee "$out/function-live.log"
+          import hashlib, os, pathlib, subprocess, re, time, sys, xml.etree.ElementTree as E
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't354-a'
+          binary = pathlib.Path((out / 'binary-path.txt').read_text().strip()).resolve()
+          cwd = pathlib.Path('crates/engine').resolve()
+          import json
+          rows = [line.split() for line in (out / 'expected-tests.txt').read_text().splitlines()]
+          assert {n: [p] for n, p in rows} == json.loads((out / 'test-inventory.json').read_text())
+          assert len(rows) == 22 and len({n for n, _ in rows}) == 22
+          engine = [(n, pathlib.Path(p)) for n, p in rows if p.startswith('crates/engine/')]
+          assert len(engine) == 18
+          assert all(p.parent == pathlib.Path('crates/engine/src/cmd') and p.stem.endswith('_tests') for _, p in engine)
+          expected = [f'cmd::{p.stem.removesuffix("_tests")}::tests::{n}' for n, p in engine]
+          assert len(set(expected)) == 18
+          expected_bytes = ('\n'.join(expected) + '\n').encode()
+          assert hashlib.sha256(expected_bytes).hexdigest() == '6c4d42728138a2944d178218cdbba09bba9bf1dbb2c0d0d267d777273ebd0143'
+          (out / 'expected-engine-full.txt').write_bytes(expected_bytes)
+          listing = subprocess.run([str(binary), '--list', '--format', 'terse'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          (out / 'test-list.txt').write_bytes(listing.stdout)
+          (out / 'test-list.exit').write_text(f'{listing.returncode}\n')
+          assert listing.returncode == 0, listing.returncode
+          available = [line[:-6] for line in listing.stdout.decode('utf-8', 'replace').splitlines() if line.endswith(': test')]
+          selected = []
+          for name, full in zip((n for n, _ in engine), expected):
+              matches = [x for x in available if x.split('::')[-1] == name]
+              assert matches == [full], (name, full, matches)
+              selected.extend(matches)
+          assert selected == expected and len(set(selected)) == 18
+          (out / 'selected.txt').write_text('\n'.join(selected) + '\n')
+          print(f'PASS: all 18 full identities verified in {len(available)} harness tests', flush=True)
+          logs = out / 'cases'
+          logs.mkdir()
+          suite = E.Element('testsuite', name='solidcraft-engine-w23')
+          failures = errors = 0
+          def xml_safe(s):
+              return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '\ufffd', s)
+          def save_junit():
+              cases = suite.findall('testcase')
+              suite.set('tests', str(len(cases)))
+              suite.set('failures', str(failures))
+              suite.set('errors', str(errors))
+              suite.set('skipped', '0')
+              suite.set('time', f'{sum(float(c.attrib["time"]) for c in cases):.3f}')
+              tmp = out / 'junit.tmp'
+              E.ElementTree(suite).write(tmp, encoding='utf-8', xml_declaration=True)
+              tmp.replace(out / 'junit.xml')
+          save_junit()
+          with (out / 'case-results.tsv').open('w') as report, (out / 'test.log').open('w') as log:
+              report.write('index\tname\texit\tstatus\tseconds\n')
+              report.flush()
+              for i, name in enumerate(selected, 1):
+                  start = time.monotonic()
+                  path = logs / f'{i:02d}.log'
+                  rc = 'not-started'
+                  error = None
+                  print(f'[{i}/18] {name}', flush=True)
+                  try:
+                      with path.open('wb') as f, subprocess.Popen([str(binary), '--exact', name, '--nocapture', '--test-threads=1'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                          for chunk in iter(proc.stdout.readline, b''):
+                              f.write(chunk)
+                              f.flush()
+                              sys.stdout.buffer.write(chunk)
+                              sys.stdout.buffer.flush()
+                          rc = proc.wait()
+                  except OSError as exc:
+                      error = str(exc)
+                      with path.open('ab') as f:
+                          f.write(error.encode('utf-8', 'replace'))
+                  elapsed = time.monotonic() - start
+                  raw = path.read_bytes().decode('utf-8', 'replace')
+                  ok = error is None and rc == 0 and len(re.findall(r'^test result: ok\. 1 passed; 0 failed; 0 ignored;', raw, re.M)) == 1
+                  case = E.SubElement(suite, 'testcase', name=name, time=f'{elapsed:.3f}')
+                  E.SubElement(case, 'system-out').text = xml_safe(raw)
+                  if error is not None:
+                      errors += 1
+                      status = 'ERROR'
+                      E.SubElement(case, 'error', message='test process could not run').text = xml_safe(error)
+                  elif not ok:
+                      failures += 1
+                      status = 'FAIL'
+                      E.SubElement(case, 'failure', message='nonpassing exact test').text = xml_safe(raw)
+                  else:
+                      status = 'PASS'
+                  report.write(f'{i}\t{name}\t{rc}\t{status}\t{elapsed:.3f}\n')
+                  report.flush()
+                  log.write(f'{name}\n{raw}\n')
+                  log.flush()
+                  save_junit()
+                  print(f'{status} ({elapsed:.1f}s, exit={rc})', flush=True)
+          passed = len(suite.findall('testcase')) - failures - errors
+          (out / 'test-result.txt').write_text(f'{passed}/18 passed; {failures} failed; {errors} errors\n')
+          assert len(suite.findall('testcase')) == 18 and passed == 18
+          PY
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'xvfb_python=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/function.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+      - name: Verify exact binary and sources unchanged after execution
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/binary-postcheck.txt"
+          sha256sum -c "$out/source-sha256.txt" 2>&1 | tee "$out/input-postcheck.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = 2aa6ba8420f0cc35d5de4f9a0b714d785e27baa4
+      - name: Mark full engine acceptance
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          grep -Fx '18/18 passed; 0 failed; 0 errors' "$out/test-result.txt"
+          printf '%s\n' 'PASS: 18/18 W23 engine function tests; verified C4 binary unchanged; no compilation' > "$out/result.txt"
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t354-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t354-d-results
+          path: ${{ runner.temp }}/t354-a
+          if-no-files-found: error
+          retention-days: 7
