@@ -1,0 +1,95 @@
+name: SolidCraft T355-B - Official CI selection and dependency layers
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t355-b.yml
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t355-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t355-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
+          cd "$out"
+          printf '%s\n' '998d82fd0726d5a09ce11ed11956134491073dd8fc1f5651fa6b75bff44b196b  check.sh' '1f0c7d730f37900583c73bdf54635bc48e50306dd1dbe5ccd7fd57e494bf037e  verify.py' | sha256sum -c -
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t355-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t355-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t355-b-preflight
+          path: ${{ runner.temp }}/t355-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Check official CI selection and dependency layers
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+          RUSTUP_TOOLCHAIN: '1.99.1'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t355-a"
+          tree=2d59c66742dae4b6a847937a01d14be319da2916
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          rustc -Vv > "$out/rustc.txt"
+          cargo -V > "$out/cargo.txt"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          fail=0
+          gate() {
+            local name="$1" budget="$2" rc=0 start
+            shift 2
+            start=$(date +%s)
+            timeout --signal=TERM --kill-after=20s "$budget" "$@" > "$out/$name.stdout.log" 2> "$out/$name.stderr.log" || rc=$?
+            printf '%s\t%s\t%s\n' "$name" "$rc" "$(( $(date +%s) - start ))" >> "$out/group-summary.tsv"
+            cat "$out/$name.stdout.log"
+            cat "$out/$name.stderr.log" >&2
+            if [ "$rc" != 0 ]; then fail=1; fi
+          }
+          gate affected-unit 3m python3 -I scripts/ci/test_affected.py
+          gate layers 8m cargo xtask layers
+          sha256sum -c "$out/source-sha256.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$fail" = 0
+          printf '%s\n' 'PASS: official affected CI selection self-tests and dependency layers' > "$out/result.txt"
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t355-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t355-b-results
+          path: ${{ runner.temp }}/t355-a
+          if-no-files-found: error
+          retention-days: 7
