@@ -1,0 +1,106 @@
+name: SolidCraft T355-C2 - Fresh Engine IO and rendering dependencies
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t355-c2.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t355-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t355-a/{check.sh,verify.py,candidate.patch,original.patch,inputs.json} "$out/"
+          cp tests/fixtures/t355-c2/build.sh "$out/build-c2.sh"
+          cd "$out"
+          printf '%s\n' '411730726286ab7ae04a489205fb0cae03a0cda3eef41e17130fc484d6d1c512  build-c2.sh' | sha256sum -c -
+          printf '%s\n' '998d82fd0726d5a09ce11ed11956134491073dd8fc1f5651fa6b75bff44b196b  check.sh' '1f0c7d730f37900583c73bdf54635bc48e50306dd1dbe5ccd7fd57e494bf037e  verify.py' | sha256sum -c -
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t355-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t355-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t355-c2-preflight
+          path: ${{ runner.temp }}/t355-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact verified C1 checkpoint
+        id: c1
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t355
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t355-c1-ubuntu24-x64-rust1991-b02d007b-2d59c667-sccache0160-v1
+      - name: Download C1 reference evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --retry 2 --max-time 60 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16603230071/zip' -o "$RUNNER_TEMP/t355-a/c1-reference.zip"
+      - name: Build fresh IO and rendering dependencies
+        env:
+          C1_CACHE_HIT: ${{ steps.c1.outputs.cache-hit }}
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+          RUSTUP_TOOLCHAIN: '1.99.1'
+          SCCACHE_DIR: /home/runner/.cache/sccache-t355
+          SCCACHE_CACHE_SIZE: 8G
+          SCCACHE_GHA_ENABLED: 'false'
+          SCCACHE_IDLE_TIMEOUT: '0'
+        run: bash "$RUNNER_TEMP/t355-a/build-c2.sh"
+      - name: Save pinned C2 checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t355
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t355-c2-ubuntu24-x64-rust1991-b02d007b-2d59c667-sccache0160-v1
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t355-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t355-c2-results
+          path: ${{ runner.temp }}/t355-a
+          if-no-files-found: error
+          retention-days: 7
