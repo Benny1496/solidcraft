@@ -1,0 +1,88 @@
+name: SolidCraft T356-C1 - Fresh Engine document dependencies
+on:
+  push:
+    branches:
+      - tests/solidcraft-t354-a
+    paths:
+      - .github/workflows/solidcraft-t356-c1.yml
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Stage immutable inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t356-a"
+          mkdir -p "$out"
+          cp tests/fixtures/t356-a/{check.sh,candidate.patch,inputs.json} "$out/"
+          cp tests/fixtures/t356-c1/build.sh "$out/build-c1.sh"
+          cd "$out"
+          printf '%s\n' 'e76cef4c4e51f69d87dcd284beace0f4e108820db2bc98e390aaff960b3aec74  build-c1.sh' | sha256sum -c -
+          printf '%s\n' '21e5b33de5f3412890a81ac6c6ad10714586122bfcc54046e3cc87ecee4680e3  check.sh' 'b8f9832b8c9645db2b672339dc0205940c0ad66b7e38ab62bca26cf5194476d2  inputs.json' | sha256sum -c -
+          free -h > initial-resources.txt
+          df -h >> initial-resources.txt
+      - name: Reconstruct and verify pinned candidate
+        run: bash "$RUNNER_TEMP/t356-a/check.sh" preflight
+      - name: Seal preflight evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/t356-a"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload preflight evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t356-c1-preflight
+          path: ${{ runner.temp }}/t356-a
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install pinned Rust and rustfmt
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Build fresh document dependency
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+          RUSTUP_TOOLCHAIN: '1.99.1'
+          SCCACHE_DIR: /home/runner/.cache/sccache-t356
+          SCCACHE_CACHE_SIZE: 8G
+          SCCACHE_GHA_ENABLED: 'false'
+          SCCACHE_IDLE_TIMEOUT: '0'
+        run: bash "$RUNNER_TEMP/t356-a/build-c1.sh"
+      - name: Save pinned C1 checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t356
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t356-c1-ubuntu24-x64-rust1991-9ea10d1c-ba819862-sccache0160-v1
+      - name: Seal final evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t356-a"
+          mkdir -p "$out"
+          cd "$out"
+          free -h > final-resources.txt
+          df -h >> final-resources.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload final evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t356-c1-results
+          path: ${{ runner.temp }}/t356-a
+          if-no-files-found: error
+          retention-days: 7

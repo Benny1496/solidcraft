@@ -1,0 +1,38 @@
+{
+  "base": "9ea10d1c49b77808ac478bfda6d5e1bd5aa0b207",
+  "base_tree": "406f30ff6a943823ff71d568aedb4b70118c4d57",
+  "patch_sha256": "ba81986269da55fe1285e59b5b9a1a37ac4f78870ef562e9eafd4a6bb5fe2d33",
+  "changed_paths": [
+    "crates/engine/src/cmd/drawing_dimension_tests.rs",
+    "crates/engine/src/cmd/drawing_table_tests.rs",
+    "crates/engine/src/cmd/drawing_tests.rs",
+    "crates/engine/src/tests.rs",
+    "crates/ui-egui/src/drawing_workspace.rs"
+  ],
+  "inventory": [
+    {
+      "name": "w23_repair_refuses_missing_occurrence_and_preserves_sheet",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repair_edge_inside_surviving_occurrence",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repair_undo_redo_preserves_occurrence",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_repaired_dimension_survives_save_reopen_and_svg_export",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_svg_comparison_accepts_ids_and_independent_order",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    },
+    {
+      "name": "w23_svg_comparison_rejects_drawing_changes",
+      "path": "crates/engine/src/cmd/drawing_dimension_tests.rs"
+    }
+  ]
+}
