@@ -1,0 +1,96 @@
+name: SolidCraft Test 358 - T357 checkout-depth retest
+on:
+  push:
+    branches:
+      - tests/solidcraft-t358
+    paths:
+      - .github/workflows/solidcraft-t358.yml
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the exact review candidate and expected test names
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t358-evidence"
+          mkdir -p "$out"
+          (
+            set -euo pipefail
+            candidate=2df29eabb21ac40afdd4a23634cfc983e35b35a0
+            test "$(git rev-parse HEAD^)" = "$candidate"
+            test "$(git rev-parse "$candidate^{tree}")" = 6b482f296c964000167670c2f3e87f6df2bff209
+            tree_delta="$(git diff --name-only "$candidate" HEAD)"
+            [[ "$tree_delta" =~ ^\.github/workflows/[^/]+\.yml$ ]]
+            git show -s --format='Candidate: %H%nTree: %T' "$candidate"
+            df -h .
+            git diff --check "$candidate^" "$candidate"
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path('crates/engine/src')
+          paths = {
+              root / 'cmd/drawing_dimension_tests.rs': (
+                  'repair_refuses_missing_occurrence_without_changing_the_sheet',
+                  'repair_retargets_an_edge_inside_the_surviving_occurrence',
+                  'undoing_and_redoing_dimension_repair_preserves_the_occurrence',
+                  'repaired_dimension_survives_save_reopen_and_svg_export',
+                  'svg_comparison_accepts_renumbered_ids_and_independent_order',
+                  'svg_comparison_rejects_drawing_changes',
+              ),
+              root / 'cmd/drawing_table_tests.rs': (
+                  'the_open_assembly_sheet_follows_a_deleted_holder',
+                  'the_open_assembly_sheet_tracks_dimensions_in_both_update_modes',
+              ),
+              Path('crates/ui-egui/src/drawing_workspace.rs'): (
+                  'workspace_redo_keeps_model_and_drawing_histories_separate',
+              ),
+          }
+          for path, names in paths.items():
+              source = path.read_text()
+              for name in names:
+                  if len(re.findall(r'(?m)^\s*#\[test\]\n\s*fn ' + re.escape(name) + r'\(', source)) != 1:
+                      raise SystemExit(f'Missing or repeated test {name} in {path}')
+                  print(f'Found {name} in {path}')
+          shared = (root / 'tests.rs').read_text()
+          for helper in ('sheet_of', 'id_of'):
+              for path in (root / 'cmd').glob('drawing*_tests.rs'):
+                  if path.name not in ('drawing_table_tests.rs', 'drawing_dimension_tests.rs'):
+                      continue
+                  if re.search(r'(?m)^fn (?:w23_)?' + helper + r'\(', path.read_text()):
+                      raise SystemExit(f'Duplicate helper {helper}: {path}')
+              if len(re.findall(r'(?m)^pub\(crate\) fn ' + helper + r'\(', shared)) != 1:
+                  raise SystemExit(f'Expected one shared definition: {helper}')
+          if 'fn w23_open_sheet_automatic_and_deferred_updates(' in (root / 'cmd/drawing_tests.rs').read_text():
+              raise SystemExit('Obsolete duplicate scenario still present')
+          PY
+          ) 2>&1 | tee "$out/preflight.log"
+      - name: Install pinned Rust formatter
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Check official workspace formatting
+        shell: bash
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/t358-evidence"
+          rustfmt --version | tee "$out/rustfmt-version.txt"
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+          rc=${PIPESTATUS[0]}
+          printf '%s\n' "$rc" > "$out/format-exit.txt"
+          exit "$rc"
+      - name: Save review preflight evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t358-preflight
+          path: ${{ runner.temp }}/t358-evidence
+          if-no-files-found: warn
+          retention-days: 7
