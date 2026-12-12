@@ -1,0 +1,238 @@
+name: SolidCraft Test 367 - W23 Engine function tests
+on:
+  push:
+    branches:
+      - tests/solidcraft-t363
+    paths:
+      - .github/workflows/solidcraft-t367.yml
+permissions:
+  contents: read
+jobs:
+  engine-base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      SCCACHE_DIR: /home/runner/.cache/sccache-t363
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 7
+          persist-credentials: false
+      - name: Pin exact W23 candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          mkdir -p "$out"
+          candidate=96b5f5cd65c124e5513bb87cc223aa87d3f1b802
+          tree=b9729787d8973e16891cca4c2c0c21266c12486e
+          test "$(git rev-parse HEAD^)" = 3031a80f4f5a305cbceaf08c1b50794544b7b019
+          test "$(git rev-parse HEAD^^^^^)" = "$candidate"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t367.yml
+          git switch --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git rev-parse HEAD^)" = 21d72477466fa00fc33cc5516b158b772bd37922
+          git show -s --format='%H%n%T' HEAD | tee "$out/candidate.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml crates/engine/src/cmd/drawing_dimension_tests.rs crates/engine/src/cmd/drawing_table_tests.rs crates/engine/src/tests.rs crates/ui-egui/src/drawing_workspace.rs > "$out/source-sha256.txt"
+          free -h > "$out/resources-before.txt"
+          df -h . >> "$out/resources-before.txt"
+      - name: Restore and verify exact T366 binary
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t366-engine-test-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Record verified test identities and binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          printf '%s\n' '0a0632c4d88d87f30e40e91cad8150ddc4b8f736c262c7adf3c3525593ec15e7  target/ci/deps/solidcraft_engine-6cc958ce7384a2e2' > "$out/binary-sha256.txt"
+          sha256sum -c "$out/binary-sha256.txt"
+          printf '%s\n' 'target/ci/deps/solidcraft_engine-6cc958ce7384a2e2' > "$out/binary-path.txt"
+          cat > "$out/expected-tests.txt" <<'NAMES'
+          the_assembly_sheets_parts_list_matches_the_hand_counts crates/engine/src/cmd/bom_tests.rs
+          the_assembly_sheets_item_numbers_hold_through_edits_undo_and_reopening crates/engine/src/cmd/bom_tests.rs
+          a_purchased_screw_keeps_the_assembly_sheets_counts crates/engine/src/cmd/bom_tests.rs
+          a_phantom_holder_puts_what_it_holds_on_the_assembly_sheets_first_level crates/engine/src/cmd/bom_tests.rs
+          balloons_on_the_assembly_sheet_follow_the_model_and_its_revision_rows_stay crates/engine/src/cmd/drawing_balloon_tests.rs
+          balloons_on_the_assembly_sheet_read_their_holders_row crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_refuses_a_balloon_on_its_hidden_second_holder crates/engine/src/cmd/drawing_balloon_tests.rs
+          the_assembly_sheet_keeps_its_parts_list_revisions_and_tag_through_the_model crates/engine/src/cmd/drawing_table_tests.rs
+          the_open_assembly_sheet_follows_a_deleted_holder crates/engine/src/cmd/drawing_table_tests.rs
+          the_assembly_sheets_views_keep_what_they_show_through_the_model crates/engine/src/cmd/drawing_view_tests.rs
+          the_open_assembly_sheet_tracks_dimensions_in_both_update_modes crates/engine/src/cmd/drawing_table_tests.rs
+          repair_refuses_missing_occurrence_without_changing_the_sheet crates/engine/src/cmd/drawing_dimension_tests.rs
+          repair_retargets_an_edge_inside_the_surviving_occurrence crates/engine/src/cmd/drawing_dimension_tests.rs
+          undoing_and_redoing_dimension_repair_preserves_the_occurrence crates/engine/src/cmd/drawing_dimension_tests.rs
+          repaired_dimension_survives_save_reopen_and_svg_export crates/engine/src/cmd/drawing_dimension_tests.rs
+          svg_comparison_accepts_renumbered_ids_and_independent_order crates/engine/src/cmd/drawing_dimension_tests.rs
+          svg_comparison_rejects_drawing_changes crates/engine/src/cmd/drawing_dimension_tests.rs
+          NAMES
+      - name: Native function test prerequisites
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -qx 'install ok installed'; then missing+=("$p"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W -f='${Package} ${Version} ${Status}\n' "${packages[@]}" > "$out/packages.txt"
+          command -v xvfb-run
+          command -v zstd
+      - name: Verify all 17 full harness identities and execute exact tests under Xvfb
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          sha256sum -c "$out/binary-sha256.txt"
+          set +e
+          xvfb-run -a python3 -u - <<'PY' 2>&1 | tee "$out/function-live.log"
+          import hashlib, os, pathlib, subprocess, re, time, sys, xml.etree.ElementTree as E
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 't367-evidence'
+          binary = pathlib.Path((out / 'binary-path.txt').read_text().strip()).resolve()
+          cwd = pathlib.Path('crates/engine').resolve()
+          import json
+          rows = [line.split() for line in (out / 'expected-tests.txt').read_text().splitlines()]
+          assert len(rows) == 17 and len({n for n, _ in rows}) == 17
+          engine = [(n, pathlib.Path(p)) for n, p in rows if p.startswith('crates/engine/')]
+          assert len(engine) == 17
+          assert all(p.parent == pathlib.Path('crates/engine/src/cmd') and p.stem.endswith('_tests') for _, p in engine)
+          expected = [f'cmd::{p.stem.removesuffix("_tests")}::tests::{n}' for n, p in engine]
+          assert len(set(expected)) == 17
+          expected_bytes = ('\n'.join(expected) + '\n').encode()
+          (out / 'expected-engine-full.txt').write_bytes(expected_bytes)
+          listing = subprocess.run([str(binary), '--list', '--format', 'terse'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          (out / 'test-list.txt').write_bytes(listing.stdout)
+          (out / 'test-list.exit').write_text(f'{listing.returncode}\n')
+          assert listing.returncode == 0, listing.returncode
+          available = [line[:-6] for line in listing.stdout.decode('utf-8', 'replace').splitlines() if line.endswith(': test')]
+          groups = ("engine-w23",)
+          selected = []
+          for name, full in zip((n for n, _ in engine), expected):
+              matches = [x for x in available if x.split('::')[-1] == name]
+              assert matches == [full], (name, full, matches)
+              selected.extend(matches)
+          assert selected == expected and len(set(selected)) == 17
+          (out / 'selected.txt').write_text('\n'.join(selected) + '\n')
+          print(f'PASS: all 17 full identities verified in {len(available)} harness tests', flush=True)
+          logs = out / 'cases'
+          logs.mkdir()
+          for group in groups: (logs / group).mkdir()
+          suite = E.Element('testsuite', name='solidcraft-engine-w23')
+          failures = errors = 0
+          def xml_safe(s):
+              return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '\ufffd', s)
+          def save_junit():
+              cases = suite.findall('testcase')
+              suite.set('tests', str(len(cases)))
+              suite.set('failures', str(failures))
+              suite.set('errors', str(errors))
+              suite.set('skipped', '0')
+              suite.set('time', f'{sum(float(c.attrib["time"]) for c in cases):.3f}')
+              tmp = out / 'junit.tmp'
+              E.ElementTree(suite).write(tmp, encoding='utf-8', xml_declaration=True)
+              tmp.replace(out / 'junit.xml')
+          save_junit()
+          with (out / 'case-results.tsv').open('w') as report, (out / 'test.log').open('w') as log:
+              report.write('index\tname\texit\tstatus\tseconds\n')
+              report.flush()
+              for i, name in enumerate(selected, 1):
+                  start = time.monotonic()
+                  group = groups[0]
+                  if i == 1: print(f'::group::{group}', flush=True)
+                  path = logs / group / f'{i:02d}.log'
+                  rc = 'not-started'
+                  error = None
+                  print(f'[{i}/17] {name}', flush=True)
+                  try:
+                      with path.open('wb') as f, subprocess.Popen([str(binary), '--exact', name, '--nocapture', '--test-threads=1'], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                          for chunk in iter(proc.stdout.readline, b''):
+                              f.write(chunk)
+                              f.flush()
+                              sys.stdout.buffer.write(chunk)
+                              sys.stdout.buffer.flush()
+                          rc = proc.wait()
+                  except OSError as exc:
+                      error = str(exc)
+                      with path.open('ab') as f:
+                          f.write(error.encode('utf-8', 'replace'))
+                  elapsed = time.monotonic() - start
+                  raw = path.read_bytes().decode('utf-8', 'replace')
+                  ok = error is None and rc == 0 and len(re.findall(r'^test result: ok\. 1 passed; 0 failed; 0 ignored;', raw, re.M)) == 1
+                  case = E.SubElement(suite, 'testcase', name=name, time=f'{elapsed:.3f}')
+                  E.SubElement(case, 'system-out').text = xml_safe(raw)
+                  if error is not None:
+                      errors += 1
+                      status = 'ERROR'
+                      E.SubElement(case, 'error', message='test process could not run').text = xml_safe(error)
+                  elif not ok:
+                      failures += 1
+                      status = 'FAIL'
+                      E.SubElement(case, 'failure', message='nonpassing exact test').text = xml_safe(raw)
+                  else:
+                      status = 'PASS'
+                  report.write(f'{i}\t{name}\t{rc}\t{status}\t{elapsed:.3f}\n')
+                  report.flush()
+                  log.write(f'{name}\n{raw}\n')
+                  log.flush()
+                  save_junit()
+                  print(f'{status} ({elapsed:.1f}s, exit={rc})', flush=True)
+                  if i == 17: print('::endgroup::', flush=True)
+          passed = len(suite.findall('testcase')) - failures - errors
+          (out / 'test-result.txt').write_text(f'{passed}/17 passed; {failures} failed; {errors} errors\n')
+          assert len(suite.findall('testcase')) == 17 and passed == 17
+          PY
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'xvfb_python=%s\ntee=%s\n' "${codes[0]}" "${codes[1]}" > "$out/function.exit"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+      - name: Verify exact binary and sources unchanged after execution
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          sha256sum -c "$out/binary-sha256.txt" 2>&1 | tee "$out/binary-postcheck.txt"
+          sha256sum -c "$out/source-sha256.txt" 2>&1 | tee "$out/input-postcheck.txt"
+          git status --porcelain --untracked-files=no > "$out/final-git-status.txt"
+          test ! -s "$out/final-git-status.txt"
+          test "$(git rev-parse HEAD^{tree})" = b9729787d8973e16891cca4c2c0c21266c12486e
+      - name: Mark targeted Engine acceptance
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t367-evidence"
+          grep -Fx '17/17 passed; 0 failed; 0 errors' "$out/test-result.txt"
+          printf '%s\n' 'PASS: 17/17 W23 engine function tests; same verified T366 binary, no recompilation between build and tests' > "$out/result.txt"
+      - name: Seal build evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t367-evidence"
+          cd "$RUNNER_TEMP/t367-evidence"
+          free -h > resources-after.txt
+          df -h . >> resources-after.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload Engine build evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t367-engine-functions
+          path: ${{ runner.temp }}/t367-evidence
+          if-no-files-found: error
+          retention-days: 7
