@@ -1,0 +1,131 @@
+name: SolidCraft Test 365 - W23 Engine libraries and command registration
+on:
+  push:
+    branches:
+      - tests/solidcraft-t363
+    paths:
+      - .github/workflows/solidcraft-t365.yml
+permissions:
+  contents: read
+jobs:
+  engine-base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      SCCACHE_DIR: /home/runner/.cache/sccache-t363
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Pin exact W23 candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t365-evidence"
+          mkdir -p "$out"
+          candidate=96b5f5cd65c124e5513bb87cc223aa87d3f1b802
+          tree=b9729787d8973e16891cca4c2c0c21266c12486e
+          test "$(git rev-parse HEAD^)" = 7fc5843ff3ff8d5ff714087d59142bc6835da9c2
+          test "$(git rev-parse HEAD^^^)" = "$candidate"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t365.yml
+          git switch --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git rev-parse HEAD^)" = 21d72477466fa00fc33cc5516b158b772bd37922
+          git show -s --format='%H%n%T' HEAD | tee "$out/candidate.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml crates/engine/src/cmd/drawing_dimension_tests.rs crates/engine/src/cmd/drawing_table_tests.rs crates/engine/src/tests.rs crates/ui-egui/src/drawing_workspace.rs > "$out/source-sha256.txt"
+          free -h > "$out/resources-before.txt"
+          df -h . >> "$out/resources-before.txt"
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact verified T364 checkpoint
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t364-io-render-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Build Engine libraries on the pinned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t365-evidence"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          rustc --version | tee "$out/rust-version.txt"
+          sccache --version | tee "$out/sccache-version.txt"
+          test -d target/ci
+          printf '%s\n' 'ce60a97c076e10489d864242f05adac4e8a41da44c28bdd59916b77e92df1acb  target/ci/libsolidcraft_io.rlib' '31f10db2c8fc09a62c629864a95f884040398079760a1af030ce02eac43c95a7  target/ci/libsolidcraft_render.rlib' | sha256sum -c | tee "$out/restored-io-render-check.txt"
+          mkdir -p "$SCCACHE_DIR"
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t365.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t365.swap"
+            sudo mkswap "$RUNNER_TEMP/t365.swap"
+            sudo swapon "$RUNNER_TEMP/t365.swap"
+          fi
+          sccache --start-server
+          sccache --zero-stats
+          set +e
+          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
+          fetch_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${fetch_codes[@]}" | tee "$out/fetch.exit"
+          test "${fetch_codes[0]}" = 0 && test "${fetch_codes[1]}" = 0 || exit 1
+          started=$(date +%s)
+          printf '%s\n' 'cargo build --locked -p solidcraft-engine -p solidcraft-engine-app --lib --profile ci --features solidcraft-doc/mesh-convert,solidcraft-io/cadir,solidcraft-io/dxf-legacy-baseline-tests,solidcraft-io/test-support,solidcraft-io/trust-unknown-source,solidcraft-render/test-support,craft-plugin/test-support,craft-plugin-wasm/test-support,solidcraft-profile/enabled,solidcraft-sketch/solver-profiling,solidcraft-sketch/test-font-gate,solidcraft-engine-app/test-support' | tee "$out/build-command.txt"
+          set +e
+          RUSTC_WRAPPER=sccache cargo build --locked -p solidcraft-engine -p solidcraft-engine-app --lib --profile ci --features solidcraft-doc/mesh-convert,solidcraft-io/cadir,solidcraft-io/dxf-legacy-baseline-tests,solidcraft-io/test-support,solidcraft-io/trust-unknown-source,solidcraft-render/test-support,craft-plugin/test-support,craft-plugin-wasm/test-support,solidcraft-profile/enabled,solidcraft-sketch/solver-profiling,solidcraft-sketch/test-font-gate,solidcraft-engine-app/test-support 2>&1 | tee "$out/build.log"
+          build_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${build_codes[@]}" | tee "$out/build.exit"
+          printf '%s\n' "$(( $(date +%s) - started ))" > "$out/build-seconds.txt"
+          sccache --show-stats --stats-format json > "$out/sccache.json" || echo 'Compiler cache stats unavailable' >&2
+          sccache --stop-server > "$out/sccache-stop.log" 2>&1 || echo 'Compiler cache shutdown did not confirm' >&2
+          test "${build_codes[0]}" = 0 && test "${build_codes[1]}" = 0 || exit 1
+          test -s target/ci/libsolidcraft_engine.rlib
+          test -s target/ci/libsolidcraft_engine_app.rlib
+          sha256sum target/ci/libsolidcraft_engine.rlib target/ci/libsolidcraft_engine_app.rlib | tee "$out/engine-sha256.txt"
+          sha256sum -c "$out/source-sha256.txt"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          find target/ci -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/target-sha256.txt"
+          du -sh target/ci "$SCCACHE_DIR" | tee "$out/checkpoint-size.txt"
+          printf '%s\n' 'PASS: Engine and Engine-App libraries; no functional tests executed' > "$out/result.txt"
+      - name: Save pinned Engine checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t365-engine-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+      - name: Seal build evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t365-evidence"
+          cd "$RUNNER_TEMP/t365-evidence"
+          free -h > resources-after.txt
+          df -h . >> resources-after.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload Engine build evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t365-engine-libraries
+          path: ${{ runner.temp }}/t365-evidence
+          if-no-files-found: error
+          retention-days: 7
