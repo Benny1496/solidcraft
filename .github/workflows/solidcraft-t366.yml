@@ -1,0 +1,147 @@
+name: SolidCraft Test 366 - W23 Engine test program build
+on:
+  push:
+    branches:
+      - tests/solidcraft-t363
+    paths:
+      - .github/workflows/solidcraft-t366.yml
+permissions:
+  contents: read
+jobs:
+  engine-base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      SCCACHE_DIR: /home/runner/.cache/sccache-t363
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - name: Pin exact W23 candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t366-evidence"
+          mkdir -p "$out"
+          candidate=96b5f5cd65c124e5513bb87cc223aa87d3f1b802
+          tree=b9729787d8973e16891cca4c2c0c21266c12486e
+          test "$(git rev-parse HEAD^)" = 81dd03588f61698af3917cebeca95395e91414f3
+          test "$(git rev-parse HEAD^^^^)" = "$candidate"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t366.yml
+          git switch --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git rev-parse HEAD^)" = 21d72477466fa00fc33cc5516b158b772bd37922
+          git show -s --format='%H%n%T' HEAD | tee "$out/candidate.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml crates/engine/src/cmd/drawing_dimension_tests.rs crates/engine/src/cmd/drawing_table_tests.rs crates/engine/src/tests.rs crates/ui-egui/src/drawing_workspace.rs > "$out/source-sha256.txt"
+          free -h > "$out/resources-before.txt"
+          df -h . >> "$out/resources-before.txt"
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact verified T365 checkpoint
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t365-engine-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Build Engine test executable without running cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t366-evidence"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          rustc --version | tee "$out/rust-version.txt"
+          sccache --version | tee "$out/sccache-version.txt"
+          test -d target/ci
+          printf '%s\n' '9431762f516c36f7f58c5ad103b3fba8c23f0c9e52f5ee3c8435873b027c2ca5  target/ci/libsolidcraft_engine.rlib' '848de32c317f096f48446746c4bf8978537789e07e2cd4c717ba343b2151af52  target/ci/libsolidcraft_engine_app.rlib' | sha256sum -c | tee "$out/restored-engine-check.txt"
+          mkdir -p "$SCCACHE_DIR"
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t366.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t366.swap"
+            sudo mkswap "$RUNNER_TEMP/t366.swap"
+            sudo swapon "$RUNNER_TEMP/t366.swap"
+          fi
+          sccache --start-server
+          sccache --zero-stats
+          set +e
+          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
+          fetch_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${fetch_codes[@]}" | tee "$out/fetch.exit"
+          test "${fetch_codes[0]}" = 0 && test "${fetch_codes[1]}" = 0 || exit 1
+          started=$(date +%s)
+          printf '%s\n' 'cargo test --locked -p solidcraft-engine --lib --profile ci --no-run --message-format=json-render-diagnostics' | tee "$out/build-command.txt"
+          set +e
+          RUSTC_WRAPPER=sccache cargo test --locked -p solidcraft-engine --lib --profile ci --no-run --message-format=json-render-diagnostics 2>&1 | tee "$out/cargo-test.jsonl"
+          build_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${build_codes[@]}" | tee "$out/build.exit"
+          printf '%s\n' "$(( $(date +%s) - started ))" > "$out/build-seconds.txt"
+          sccache --show-stats --stats-format json > "$out/sccache.json" || echo 'Compiler cache stats unavailable' >&2
+          sccache --stop-server > "$out/sccache-stop.log" 2>&1 || echo 'Compiler cache shutdown did not confirm' >&2
+          test "${build_codes[0]}" = 0 && test "${build_codes[1]}" = 0 || exit 1
+          python3 - "$out" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          records = [json.loads(line) for line in (out / 'cargo-test.jsonl').read_text().splitlines() if line.startswith('{')]
+          done = [r for r in records if r.get('reason') == 'build-finished']
+          assert len(done) == 1 and done[0].get('success') is True, done
+          candidates = [r for r in records if r.get('reason') == 'compiler-artifact' and r.get('profile', {}).get('test') and r.get('executable') and r.get('target', {}).get('name') == 'solidcraft_engine' and 'lib' in r.get('target', {}).get('kind', [])]
+          assert len(candidates) == 1, [r.get('executable') for r in candidates]
+          p = pathlib.Path(candidates[0]['executable']).resolve()
+          assert p.is_relative_to(pathlib.Path.cwd() / 'target/ci'), p
+          assert p.is_file() and os.access(p, os.X_OK), p
+          rel = p.relative_to(pathlib.Path.cwd())
+          with p.open('rb') as f:
+              digest = hashlib.file_digest(f, 'sha256').hexdigest()
+          (out / 'engine-test-binary-sha256.txt').write_text(f'{digest}  {rel}\n')
+          (out / 'engine-test-binary-path.txt').write_text(str(rel) + '\n')
+          print(f'Engine test program: {rel}, SHA-256 {digest}, {p.stat().st_size} bytes')
+          PY
+          sha256sum -c "$out/engine-test-binary-sha256.txt"
+          sha256sum -c "$out/source-sha256.txt"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          find target/ci -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/target-sha256.txt"
+          du -sh target/ci "$SCCACHE_DIR" | tee "$out/checkpoint-size.txt"
+          printf '%s\n' 'PASS: Engine test executable verified; no functional tests executed' > "$out/result.txt"
+      - name: Save pinned Engine checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t366-engine-test-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+      - name: Seal build evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t366-evidence"
+          cd "$RUNNER_TEMP/t366-evidence"
+          free -h > resources-after.txt
+          df -h . >> resources-after.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload Engine build evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t366-engine-test-program
+          path: ${{ runner.temp }}/t366-evidence
+          if-no-files-found: error
+          retention-days: 7
