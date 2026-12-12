@@ -1,0 +1,187 @@
+name: SolidCraft Test 370 - Match Engine to native UI test graph
+on:
+  push:
+    branches:
+      - tests/solidcraft-t363
+    paths:
+      - .github/workflows/solidcraft-t370.yml
+permissions:
+  contents: read
+jobs:
+  engine-base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      SCCACHE_DIR: /home/runner/.cache/sccache-t363
+      SCCACHE_CACHE_SIZE: 8G
+      SCCACHE_GHA_ENABLED: 'false'
+      SCCACHE_IDLE_TIMEOUT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - name: Pin exact W23 candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t370-evidence"
+          mkdir -p "$out"
+          candidate=96b5f5cd65c124e5513bb87cc223aa87d3f1b802
+          tree=b9729787d8973e16891cca4c2c0c21266c12486e
+          test "$(git rev-parse HEAD^)" = 0a164b81c7181d6ed6eee9118c959975216441c0
+          test "$(git rev-parse HEAD^^^^^^^^)" = "$candidate"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/solidcraft-t370.yml
+          git switch --detach "$candidate"
+          test "$(git rev-parse HEAD^{tree})" = "$tree"
+          test "$(git rev-parse HEAD^)" = 21d72477466fa00fc33cc5516b158b772bd37922
+          git show -s --format='%H%n%T' HEAD | tee "$out/candidate.txt"
+          sha256sum Cargo.lock Cargo.toml rust-toolchain.toml crates/engine/src/cmd/drawing_dimension_tests.rs crates/engine/src/cmd/drawing_table_tests.rs crates/engine/src/tests.rs crates/ui-egui/src/drawing_workspace.rs > "$out/source-sha256.txt"
+          free -h > "$out/resources-before.txt"
+          df -h . >> "$out/resources-before.txt"
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Restore exact verified T369 checkpoint
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t369-ui-engine-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+          fail-on-cache-miss: true
+      - name: Match Engine to the native UI test graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t370-evidence"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          rustc --version | tee "$out/rust-version.txt"
+          sccache --version | tee "$out/sccache-version.txt"
+          test -d target/ci
+          printf '%s\n' 'a99675c4846d851329c810d4f71ee53f32e605b1f33e8a315a307113b3cc768a  target/ci/libsolidcraft_engine.rlib' | sha256sum -c | tee "$out/restored-ui-engine-check.txt"
+          mkdir -p "$SCCACHE_DIR"
+          if [ "$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)" -lt 8388608 ]; then
+            sudo fallocate -l 8G "$RUNNER_TEMP/t370.swap"
+            sudo chmod 600 "$RUNNER_TEMP/t370.swap"
+            sudo mkswap "$RUNNER_TEMP/t370.swap"
+            sudo swapon "$RUNNER_TEMP/t370.swap"
+          fi
+          sccache --start-server
+          sccache --zero-stats
+          set +e
+          cargo fetch --locked 2>&1 | tee "$out/fetch.log"
+          fetch_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${fetch_codes[@]}" | tee "$out/fetch.exit"
+          test "${fetch_codes[0]}" = 0 && test "${fetch_codes[1]}" = 0 || exit 1
+          cargo tree --color never --locked -p solidcraft-ui-egui --target x86_64-unknown-linux-gnu -e normal,build,dev --prefix none --format '{p}|{f}' > "$out/ui-graph.stdout.log"
+          python3 - "$out" <<'PYGRAPH'
+          import json, pathlib, re, sys
+          out = pathlib.Path(sys.argv[1])
+          names = ('solidcraft-engine', 'solidcraft-kernel', 'solidcraft-doc', 'image')
+          def read_graph(path):
+              found = {n: set() for n in names}
+              for line in path.read_text().splitlines():
+                  line = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line)
+                  if '|' not in line:
+                      continue
+                  package, raw = line.split('|', 1)
+                  match = re.match(r'^([A-Za-z0-9_-]+) v[0-9]', package)
+                  if match and match[1] in found:
+                      found[match[1]].add(tuple(sorted(f for f in raw.strip().removesuffix(' (*)').strip().split(',') if f)))
+              assert all(len(v) == 1 for v in found.values()), found
+              return {n: list(next(iter(v))) for n, v in found.items()}
+          g = read_graph(out / 'ui-graph.stdout.log')
+          required = {'bundled-render-library', 'cadir', 'mesh-convert', 'plugins', 'profile', 'test-support', 'usage-stats'}
+          assert required <= set(g['solidcraft-engine']) <= required | {'default', 'solidcore'}, g
+          assert 'solidcore' in g['solidcraft-kernel'] and 'mesh-convert' in g['solidcraft-doc'], g
+          assert {'png','hdr','jpeg','ico','gif','webp','bmp','tiff'} <= set(g['image']), g
+          features = set(g['solidcraft-engine']) | {n + '/' + f for n in names[1:] for f in g[n]}
+          assert all(re.fullmatch(r'[A-Za-z0-9_/-]+', f) for f in features), features
+          (out / 'ui-shared-features.json').write_text(json.dumps(g, indent=2) + '\n')
+          (out / 'engine-build-features.txt').write_text(','.join(sorted(features)) + '\n')
+          PYGRAPH
+          features="$(cat "$out/engine-build-features.txt")"
+          cargo tree --color never --locked -p solidcraft-engine --target x86_64-unknown-linux-gnu --no-default-features --features "$features" -e normal,build --prefix none --format '{p}|{f}' > "$out/engine-graph.stdout.log"
+          python3 - "$out" <<'PYGRAPH'
+          import json, pathlib, re, sys
+          out = pathlib.Path(sys.argv[1])
+          expected = json.loads((out / 'ui-shared-features.json').read_text())
+          actual = {n: set() for n in expected}
+          for line in (out / 'engine-graph.stdout.log').read_text().splitlines():
+              line = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line)
+              if '|' not in line:
+                  continue
+              package, raw = line.split('|', 1)
+              match = re.match(r'^([A-Za-z0-9_-]+) v[0-9]', package)
+              if match and match[1] in actual:
+                  actual[match[1]].add(tuple(sorted(f for f in raw.strip().removesuffix(' (*)').strip().split(',') if f)))
+          assert all(actual[n] == {tuple(v)} for n, v in expected.items()), (actual, expected)
+          (out / 'engine-graph-check.txt').write_text('PASS: Engine, kernel, doc and image features match native UI graph\n')
+          PYGRAPH
+          started=$(date +%s)
+          printf '%s\n' "cargo build --locked -p solidcraft-engine --lib --profile ci --no-default-features --features $features -v --message-format=json-render-diagnostics" | tee "$out/build-command.txt"
+          set +e
+          RUSTC_WRAPPER=sccache cargo build --locked -p solidcraft-engine --lib --profile ci --no-default-features --features "$features" -v --message-format=json-render-diagnostics 2>&1 | tee "$out/build.log"
+          build_codes=("${PIPESTATUS[@]}")
+          set -e
+          printf 'cargo=%s\ntee=%s\n' "${build_codes[@]}" | tee "$out/build.exit"
+          printf '%s\n' "$(( $(date +%s) - started ))" > "$out/build-seconds.txt"
+          sccache --show-stats --stats-format json > "$out/sccache.json" || echo 'Compiler cache stats unavailable' >&2
+          sccache --stop-server > "$out/sccache-stop.log" 2>&1 || echo 'Compiler cache shutdown did not confirm' >&2
+          test "${build_codes[0]}" = 0 && test "${build_codes[1]}" = 0 || exit 1
+          python3 - "$out/build.log" <<'PY' | tee "$out/ui-engine-features.txt"
+          import json, pathlib, sys
+          records = [json.loads(l) for l in pathlib.Path(sys.argv[1]).read_text().splitlines() if l.startswith('{')]
+          artifacts = [r for r in records if r.get('reason') == 'compiler-artifact']
+          engine = [r for r in artifacts if r['target']['name'] == 'solidcraft_engine' and 'lib' in r['target']['kind'] and not r['profile']['test']]
+          expected = set(json.loads(pathlib.Path(sys.argv[1]).with_name('ui-shared-features.json').read_text())['solidcraft-engine'])
+          assert len(engine) == 1 and set(engine[0]['features']) == expected, engine
+          codecs = {'jpeg', 'ico', 'gif', 'webp', 'bmp', 'tiff', 'png', 'hdr'}
+          assert any(r['target']['name'] == 'image' and 'lib' in r['target']['kind'] and codecs <= set(r['features']) for r in artifacts)
+          print('Engine features:', ' '.join(sorted(expected)))
+          print('Image formats:', ' '.join(sorted(codecs)))
+          PY
+          test -s target/ci/libsolidcraft_engine.rlib
+          sha256sum target/ci/libsolidcraft_engine.rlib | tee "$out/ui-engine-sha256.txt"
+          sha256sum -c "$out/source-sha256.txt"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          find target/ci -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/target-sha256.txt"
+          du -sh target/ci "$SCCACHE_DIR" | tee "$out/checkpoint-size.txt"
+          printf '%s\n' 'PASS: Engine features matched to native UI no functional tests executed' > "$out/result.txt"
+      - name: Save pinned Engine checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            target/ci
+            /home/runner/.cache/sccache-t363
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: t370-ui-graph-ubuntu24-x64-rust1991-96b5f5cd-sccache0160-v1
+      - name: Seal build evidence
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/t370-evidence"
+          cd "$RUNNER_TEMP/t370-evidence"
+          free -h > resources-after.txt
+          df -h . >> resources-after.txt
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Upload Engine build evidence
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: t370-ui-engine
+          path: ${{ runner.temp }}/t370-evidence
+          if-no-files-found: error
+          retention-days: 7
