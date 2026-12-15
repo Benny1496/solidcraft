@@ -64,8 +64,9 @@ def preflight():
     git('partial', 'config', 'remote.origin.promisor', 'true')
     git('filter', 'config', 'remote.origin.partialclonefilter', 'blob:none')
     git('hooks', 'config', 'core.hooksPath', '/dev/null')
-    git('fetch', 'fetch', '--no-tags', '--filter=blob:none', '--shallow-since=2026-12-10T00:00:00Z',
+    git('fetch', 'fetch', '--no-tags', '--filter=blob:none',
         'origin', HEAD, MAIN, limit=480)
+    assert git('shallow-state', 'rev-parse', '--is-shallow-repository').decode().strip() == 'false'
     assert git('merge-base', 'merge-base', HEAD, MAIN).decode().strip() == BASE
     for label, rev, expected in [('head', HEAD, '54409be23b936eb97d37e87417a777959f4138ff'),
                                  ('main', MAIN, M['main_tree']), ('base', BASE, 'ff9a3d8d121192bdc40bd6f9de52488a2740d742')]:
