@@ -1,0 +1,378 @@
+{
+  "head": "fe58b00c7247201a77b23272ffff9777ecf7627d",
+  "main": "76441fa1f66087b3757a432401cbba0636aa45bd",
+  "mergebase": "1f399ea5a863df6ef9842f0137fc7f693d619a3b",
+  "branch": "feature/issue-15776-drawings-20261113",
+  "parents": [
+    "fe58b00c7247201a77b23272ffff9777ecf7627d",
+    "76441fa1f66087b3757a432401cbba0636aa45bd"
+  ],
+  "message": "Merge upstream main into feature/issue-15776-drawings-20261113",
+  "main_tree": "b0d64e30ade6b9dbaf65d96038e9119d677ac203",
+  "candidate_tree": "bb7a2f70b68d31fa80494e75ffe577dc01a4827d",
+  "files": [
+    {
+      "path": "assets/locales/pending/drawing-dimension-attention.json",
+      "mode": "100644",
+      "head_blob": "638f3ff5dcaebc7de537155640221a4a780902fe",
+      "main_blob": null,
+      "candidate_blob": "638f3ff5dcaebc7de537155640221a4a780902fe",
+      "ha_file": null,
+      "add": 450,
+      "del": 0,
+      "hunks": 1,
+      "tests": [],
+      "report": [
+        "new PR blob preserved exactly",
+        {
+          "json_keys": [
+            "en",
+            "de",
+            "ja",
+            "zh",
+            "vi",
+            "ar",
+            "he",
+            "ko"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "attribution/pending/drawing-dimension-attention.md",
+      "mode": "100644",
+      "head_blob": "4759b8cdd20b0e1141767f0e2670fa9356dc5c0d",
+      "main_blob": null,
+      "candidate_blob": "4759b8cdd20b0e1141767f0e2670fa9356dc5c0d",
+      "ha_file": null,
+      "add": 1,
+      "del": 0,
+      "hunks": 1,
+      "tests": [],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_attention_card.rs",
+      "mode": "100644",
+      "head_blob": "ead8ae3496328a3950158bbdc469d730e6c04a00",
+      "main_blob": null,
+      "candidate_blob": "ead8ae3496328a3950158bbdc469d730e6c04a00",
+      "ha_file": null,
+      "add": 184,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "shows_only_affected_dimensions_and_never_guesses_location",
+        "unresolved_names_do_not_show_encoded_identifiers",
+        "summary_never_claims_current_while_updates_or_warnings_are_pending",
+        "an_ambiguous_reference_keeps_its_engine_reason"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_repair.rs",
+      "mode": "100644",
+      "head_blob": "4c4519008f15cc76186313e5f83c59efa017ad99",
+      "main_blob": null,
+      "candidate_blob": "4c4519008f15cc76186313e5f83c59efa017ad99",
+      "ha_file": null,
+      "add": 84,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "only_lost_or_ambiguous_references_are_eligible",
+        "invalid_or_incomplete_user_selection_is_rejected",
+        "set_repair_sends_origin_by_name_and_targets_by_index",
+        "path_values_are_allowed_and_numeric_slots_are_numbers"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_status.rs",
+      "mode": "100644",
+      "head_blob": "182a5abb39cd676a75e6db3cb3f633d4be4a1d54",
+      "main_blob": null,
+      "candidate_blob": "182a5abb39cd676a75e6db3cb3f633d4be4a1d54",
+      "ha_file": null,
+      "add": 218,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "lost_and_stale_count_once_and_map_by_saved_location",
+        "held_without_waiting_and_drawn_reason_are_preserved",
+        "missing_saved_dimension_never_guesses_a_location",
+        "w23a_deleted_bore_is_reported_by_real_engine_and_ui_adapter"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "mode": "100644",
+      "head_blob": "47a501a33cbcf90532f8154e601087424b0c75f3",
+      "main_blob": null,
+      "candidate_blob": "47a501a33cbcf90532f8154e601087424b0c75f3",
+      "ha_file": null,
+      "add": 489,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "slots_follow_dimension_kind_without_guessing",
+        "only_repairable_states_expose_repair_action",
+        "no_viewport_selection_is_not_a_repair_pick",
+        "candidate_types_match_every_supported_dimension_slot",
+        "slot_labels_describe_the_geometry_and_numbered_targets",
+        "candidate_labels_use_display_names_without_changing_world_keys",
+        "unresolved_occurrence_keys_are_not_displayed_or_changed",
+        "candidate_labels_are_readable_without_changing_payload",
+        "cancel_clears_selection_and_confirmation"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_sheet_page.rs",
+      "mode": "100644",
+      "head_blob": "1f204d6190eba843a31b8fad3a7b6242982c2b7b",
+      "main_blob": "a8576edf5f7935907b7802b30c65083b410c6e10",
+      "candidate_blob": "9a954863c7e7e02138a3bcb11889ee02a700d1a5",
+      "ha_file": "PR16310_MERGE_drawing_sheet_page.rs_20261215.rs",
+      "add": 12,
+      "del": 0,
+      "hunks": 2,
+      "tests": [],
+      "report": [
+        "exact reverse context",
+        "exact reverse context",
+        "HA readback reversed byte-exact to main"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_controller.rs",
+      "mode": "100644",
+      "head_blob": "78c4b306927f0721008d1de3f0aef4caf2e69616",
+      "main_blob": null,
+      "candidate_blob": "78c4b306927f0721008d1de3f0aef4caf2e69616",
+      "ha_file": null,
+      "add": 84,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "locations_are_mapped_by_id_for_current_and_affected_dimensions",
+        "invalidation_rejects_late_status_and_drawing_locations",
+        "status_transitions_current_stale_lost_and_back_to_current"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_engine.rs",
+      "mode": "100644",
+      "head_blob": "4a3640cec2fa0dae45aa9c47f10004a388f2b238",
+      "main_blob": null,
+      "candidate_blob": "4a3640cec2fa0dae45aa9c47f10004a388f2b238",
+      "ha_file": null,
+      "add": 56,
+      "del": 0,
+      "hunks": 1,
+      "tests": [
+        "failed_refresh_does_not_keep_a_previous_snapshot",
+        "explicit_update_uses_the_host_command_and_propagates_errors"
+      ],
+      "report": [
+        "new PR blob preserved exactly"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "mode": "100644",
+      "head_blob": "e4db6d234e5ca84d14485cbc99f7478b6b57a197",
+      "main_blob": "21e1ecfa3fc42e67fef4f2be2897aec1a7c36a5a",
+      "candidate_blob": "845c00877e378866a67faa8a7bb30036e3190bab",
+      "ha_file": "PR16310_MERGE_drawing_workspace.rs_20261215.rs",
+      "add": 325,
+      "del": 3,
+      "hunks": 6,
+      "tests": [
+        "drawing_status_refresh_key_tracks_scene_progress_and_drawing_edits",
+        "attention_update_releases_deferred_drawing_without_adding_undo",
+        "attention_check_drawing_button_reports_findings_without_editing",
+        "repair_lost_bore_through_visible_buttons_review_confirm_and_undo"
+      ],
+      "report": [
+        "standalone module appended after upstream tests",
+        "exact reverse context",
+        "exact reverse context",
+        "exact reverse context",
+        "exact reverse context",
+        "exact reverse context",
+        "HA readback reversed byte-exact to main"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace/browser.rs",
+      "mode": "100644",
+      "head_blob": "b69be0500e08b93fb59782ed0f0a63c03129a634",
+      "main_blob": "23b68a6f8605c60af2192d1e2d0ee7ccae7958fa",
+      "candidate_blob": "4a8dca5ddfe36df723a6217cf628280dbe0bf20c",
+      "ha_file": "PR16310_MERGE_drawing_workspace_browser.rs_20261215.rs",
+      "add": 92,
+      "del": 1,
+      "hunks": 2,
+      "tests": [],
+      "report": [
+        "exact reverse context",
+        "exact reverse context",
+        "HA readback reversed byte-exact to main"
+      ]
+    },
+    {
+      "path": "crates/ui-egui/src/lib.rs",
+      "mode": "100644",
+      "head_blob": "4c175d20a92df699bdd145e59b81bd073733ece7",
+      "main_blob": "675b3e16f441595dc7694b557baad3d2bd8b1f2e",
+      "candidate_blob": "33098fd006fc3a5a51187f38e0608b6b1b61e002",
+      "ha_file": "PR16310_MERGE_lib.rs_20261215.rs",
+      "add": 6,
+      "del": 0,
+      "hunks": 1,
+      "tests": [],
+      "report": [
+        "six keep-both module additions removed",
+        "HA readback reversed byte-exact to main"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "path": "crates/ui-egui/src/drawing_attention_card.rs",
+      "name": "shows_only_affected_dimensions_and_never_guesses_location"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_attention_card.rs",
+      "name": "unresolved_names_do_not_show_encoded_identifiers"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_attention_card.rs",
+      "name": "summary_never_claims_current_while_updates_or_warnings_are_pending"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_attention_card.rs",
+      "name": "an_ambiguous_reference_keeps_its_engine_reason"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_repair.rs",
+      "name": "only_lost_or_ambiguous_references_are_eligible"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_repair.rs",
+      "name": "invalid_or_incomplete_user_selection_is_rejected"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_repair.rs",
+      "name": "set_repair_sends_origin_by_name_and_targets_by_index"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_repair.rs",
+      "name": "path_values_are_allowed_and_numeric_slots_are_numbers"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_status.rs",
+      "name": "lost_and_stale_count_once_and_map_by_saved_location"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_status.rs",
+      "name": "held_without_waiting_and_drawn_reason_are_preserved"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_status.rs",
+      "name": "missing_saved_dimension_never_guesses_a_location"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_dimension_status.rs",
+      "name": "w23a_deleted_bore_is_reported_by_real_engine_and_ui_adapter"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "slots_follow_dimension_kind_without_guessing"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "only_repairable_states_expose_repair_action"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "no_viewport_selection_is_not_a_repair_pick"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "candidate_types_match_every_supported_dimension_slot"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "slot_labels_describe_the_geometry_and_numbered_targets"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "candidate_labels_use_display_names_without_changing_world_keys"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "unresolved_occurrence_keys_are_not_displayed_or_changed"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "candidate_labels_are_readable_without_changing_payload"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_repair_ui.rs",
+      "name": "cancel_clears_selection_and_confirmation"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_controller.rs",
+      "name": "locations_are_mapped_by_id_for_current_and_affected_dimensions"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_controller.rs",
+      "name": "invalidation_rejects_late_status_and_drawing_locations"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_controller.rs",
+      "name": "status_transitions_current_stale_lost_and_back_to_current"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_engine.rs",
+      "name": "failed_refresh_does_not_keep_a_previous_snapshot"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_status_engine.rs",
+      "name": "explicit_update_uses_the_host_command_and_propagates_errors"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "name": "drawing_status_refresh_key_tracks_scene_progress_and_drawing_edits"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "name": "attention_update_releases_deferred_drawing_without_adding_undo"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "name": "attention_check_drawing_button_reports_findings_without_editing"
+    },
+    {
+      "path": "crates/ui-egui/src/drawing_workspace.rs",
+      "name": "repair_lost_bore_through_visible_buttons_review_confirm_and_undo"
+    }
+  ],
+  "scope": "static reconstruction only; not git merge-tree or actual commit; no GitHub write"
+}
