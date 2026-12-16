@@ -1,0 +1,61 @@
+name: SolidCraft PR16310 M2-A - geometry and kernel foundation
+on:
+  push:
+    branches:
+      - tests/solidcraft-pr16310-m2a
+    paths:
+      - .github/workflows/solidcraft-pr16310-m2a.yml
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/fixtures/pr16310-m1
+      - name: Stage reviewed inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          mkdir -p "$out/input"
+          cp tests/fixtures/pr16310-m1/* "$out/input/"
+          git rev-parse HEAD > "$out/control-commit.txt"
+          cd "$out/input"
+          printf '%s  %s\n' '7ee5be4eb43c5c641696c9ddb1fc92a4b620b227bfc2f870fa3264d88bc2205d' check.py '1138d31a31c33a3006f29db3ad27581473217fa3148673ffacf2bc053a12b20d' build-a.sh | sha256sum -c -
+          sha256sum * > "$out/input-SHA256SUMS"
+      - name: Reconstruct verified pinned tree
+        run: python3 -I "$RUNNER_TEMP/pr16310-m1/input/check.py" preflight
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+      - name: Build geometry and kernel foundation
+        run: bash "$RUNNER_TEMP/pr16310-m1/input/build-a.sh"
+      - name: Save exact foundation checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m2a-linux-x64-rust1991-76441fa1-bb7a2f70-v1
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr16310-m2a-results
+          path: ${{ runner.temp }}/pr16310-m1
+          if-no-files-found: error
+          retention-days: 7
