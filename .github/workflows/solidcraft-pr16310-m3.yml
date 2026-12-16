@@ -1,0 +1,108 @@
+name: SolidCraft PR16310 M3 - 31 native UI function tests
+on:
+  push:
+    branches:
+      - tests/solidcraft-pr16310-m2a
+    paths:
+      - .github/workflows/solidcraft-pr16310-m3.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ui_function_tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/fixtures/pr16310-m1
+      - name: Stage reviewed inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          mkdir -p "$out/input"
+          cp tests/fixtures/pr16310-m1/* "$out/input/"
+          git rev-parse HEAD > "$out/control-commit.txt"
+          cd "$out/input"
+          printf '%s  %s\n' '7ee5be4eb43c5c641696c9ddb1fc92a4b620b227bfc2f870fa3264d88bc2205d' check.py '089f7b9bbc5498a0572744629d18530b65e0d3921d2146b44fe4434a5523215c' test-m3.sh | sha256sum -c -
+          sha256sum * > "$out/input-SHA256SUMS"
+      - name: Reconstruct verified pinned tree
+        run: python3 -I "$RUNNER_TEMP/pr16310-m1/input/check.py" preflight
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+      - name: Prepare native software graphics
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -Fxq 'install ok installed'; then missing+=("$p"); fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W "${packages[@]}" > "$out/graphics-packages.txt"
+          command -v xvfb-run glxinfo
+      - name: Download exact accepted M2-E3-R1 evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/16988283438/zip' -o "$out/m2e3-r1.zip"
+          printf '%s  %s\n' '3eb56831a55ec415d0e646c6f95f6142341931aa50ab392277933032165769e9' "$out/m2e3-r1.zip" | sha256sum -c -
+      - name: Restore exact verified UI executable checkpoint
+        id: seed
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m2e3-r1-linux-x64-rust1991-76441fa1-bb7a2f70-v1
+      - name: Prepare retry after incomplete restore
+        if: steps.seed.outputs.cache-hit != 'true' || steps.seed.outcome != 'success'
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'First restore incomplete; retrying exact same key' | tee "$RUNNER_TEMP/pr16310-m1/cache-retry.log"
+          rm -rf -- "$RUNNER_TEMP/pr16310-source/target/ci"
+      - name: Retry exact UI executable checkpoint
+        if: steps.seed.outputs.cache-hit != 'true' || steps.seed.outcome != 'success'
+        id: seed_retry
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        timeout-minutes: 5
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m2e3-r1-linux-x64-rust1991-76441fa1-bb7a2f70-v1
+          fail-on-cache-miss: true
+      - name: Verify executable and execute 31 exact tests without compilation
+        env:
+          CACHE_HIT: ${{ (steps.seed.outputs.cache-hit == 'true' && steps.seed.outcome == 'success') || (steps.seed_retry.outputs.cache-hit == 'true' && steps.seed_retry.outcome == 'success') }}
+        run: bash "$RUNNER_TEMP/pr16310-m1/input/test-m3.sh"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m1"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr16310-m3-results
+          path: ${{ runner.temp }}/pr16310-m1
+          if-no-files-found: error
+          retention-days: 7
