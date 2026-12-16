@@ -1,0 +1,95 @@
+name: SolidCraft PR16310 M5-A - pinned Main integration inventory
+on:
+  push:
+    branches:
+      - tests/solidcraft-pr16310-m2a
+    paths:
+      - .github/workflows/solidcraft-pr16310-m5-a.yml
+permissions:
+  contents: read
+jobs:
+  integration_inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      OLD_MAIN: 76441fa1f66087b3757a432401cbba0636aa45bd
+      NEW_MAIN: 7ac908b2fd94176b29e79b6a58f7f6aecdb0c88c
+      PR_HEAD: fe58b00c7247201a77b23272ffff9777ecf7627d
+      OLD_BASE: 1f399ea5a863df6ef9842f0137fc7f693d619a3b
+    steps:
+      - name: Fetch fixed commits and record full integration inventory
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m5a"
+          mkdir -p "$out" "$RUNNER_TEMP/pr16310-m5-source"
+          printf '%s\n' "$GITHUB_SHA" > "$out/control-commit.txt"
+          cd "$RUNNER_TEMP/pr16310-m5-source"
+          git init -q
+          git config core.hooksPath /dev/null
+          git remote add origin https://github.com/tangency-labs/solidcraft.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          timeout 12m git fetch --no-tags --filter=blob:none origin "$OLD_MAIN" "$NEW_MAIN" "$PR_HEAD" 2>&1 | tee "$out/fetch.log"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git merge-base --is-ancestor "$OLD_MAIN" "$NEW_MAIN"
+          test "$(git merge-base "$PR_HEAD" "$OLD_MAIN")" = "$OLD_BASE"
+          git merge-base "$PR_HEAD" "$NEW_MAIN" > "$out/new-merge-base.txt"
+          git rev-list --count "$OLD_MAIN..$NEW_MAIN" | tee "$out/main-commit-count.txt"
+          git log --format='%H %s' "$OLD_MAIN..$NEW_MAIN" > "$out/main-commits.txt"
+          for pair in "old:$OLD_MAIN" "new:$NEW_MAIN" "pr:$PR_HEAD"; do
+            label=${pair%%:*}; rev=${pair#*:}
+            test "$(git rev-parse "$rev^{commit}")" = "$rev"
+            git rev-parse "$rev^{tree}" > "$out/$label-tree.txt"
+            git ls-tree -r -z "$rev" > "$out/$label-tree.nul"
+          done
+          git diff --name-status --no-renames -z "$OLD_MAIN" "$NEW_MAIN" > "$out/main-delta.nul"
+          git diff --name-only --no-renames -z "$OLD_MAIN" "$NEW_MAIN" > "$out/main-paths.nul"
+          git diff --name-only --no-renames -z "$OLD_BASE" "$PR_HEAD" > "$out/pr-paths.nul"
+          git diff --stat "$OLD_MAIN" "$NEW_MAIN" > "$out/main-stat.txt"
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, sys
+          out=pathlib.Path(sys.argv[1])
+          def paths(name):
+              return set(filter(None,(out/name).read_bytes().decode().split('\0')))
+          def tree(name):
+              rows=(out/name).read_bytes().split(b'\0')
+              return {p.decode():i.decode() for i,p in (r.split(b'\t',1) for r in rows if r)}
+          old,new=tree('old-tree.nul'),tree('new-tree.nul')
+          delta={p for p in old.keys()|new.keys() if old.get(p)!=new.get(p)}
+          assert delta==paths('main-paths.nul')
+          pr=paths('pr-paths.nul')
+          assert len(pr)==12,pr
+          overlap=sorted(delta&pr)
+          summary={'main_changed_paths':len(delta),'pr_paths':sorted(pr),'overlap':overlap,'old_tree_entries':len(old),'new_tree_entries':len(new),'dependency_or_ci_changes':sorted(p for p in delta if p in {'Cargo.toml','Cargo.lock','rust-toolchain.toml','.github/workflows/ci.yml'} or p.endswith('/Cargo.toml') or p.startswith(('.cargo/','scripts/ci/'))),'drawing_changes':sorted(p for p in delta if 'drawing' in p.lower())}
+          (out/'inventory.json').write_text(json.dumps(summary,indent=2)+'\n')
+          print(json.dumps(summary,indent=2))
+          PY
+          set +e
+          timeout 8m git merge-tree --write-tree --messages "$PR_HEAD" "$NEW_MAIN" > "$out/merge-tree.txt" 2> "$out/merge-tree.stderr.log"
+          code=$?
+          set -e
+          printf '%s\n' "$code" > "$out/merge-tree.exit"
+          cat "$out/merge-tree.txt" "$out/merge-tree.stderr.log"
+          case "$code" in
+            0) printf '%s\n' 'Inventory complete; automatic merge tree available, not accepted or published.' ;;
+            1) printf '%s\n' 'Inventory complete; conflicts require review, no candidate accepted.' ;;
+            *) exit "$code" ;;
+          esac
+          printf '%s\n' 'PASS: full pinned Git inventory and merge assessment only; no builds, no product modifications, no PR push' > "$out/result.txt"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m5a"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr16310-m5-a-inventory
+          path: ${{ runner.temp }}/pr16310-m5a
+          if-no-files-found: error
+          retention-days: 7
