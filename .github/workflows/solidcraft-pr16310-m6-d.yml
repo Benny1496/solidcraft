@@ -1,0 +1,260 @@
+name: SolidCraft PR16310 M6-D - Engine and Engine App on verified IO checkpoint
+on:
+  push:
+    branches:
+      - tests/solidcraft-pr16310-m2a
+    paths:
+      - .github/workflows/solidcraft-pr16310-m6-d.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  engine_app:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-pr16310-m2a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      OLD_MAIN: 76441fa1f66087b3757a432401cbba0636aa45bd
+      NEW_MAIN: 7ac908b2fd94176b29e79b6a58f7f6aecdb0c88c
+      PR_HEAD: fe58b00c7247201a77b23272ffff9777ecf7627d
+      OLD_BASE: 1f399ea5a863df6ef9842f0137fc7f693d619a3b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/fixtures/pr16310-m1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Reconstruct and verify the new merge without new feature edits
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m6d"
+          src="$RUNNER_TEMP/pr16310-m5b-source"
+          mkdir -p "$out/input" "$src"
+          cp tests/fixtures/pr16310-m1/manifest.json tests/fixtures/pr16310-m1/PR16310_MERGE_lib.rs_20261215.rs "$out/input/"
+          printf '%s\n' "$GITHUB_SHA" > "$out/control-commit.txt"
+          (cd "$out/input"; printf '%s  %s\n' ec9cbe766d3fbf64042d6b09f60fc915bb3607fc91b6e32b63efeacdd5c980dc manifest.json d0c0fb111e35162d7780f3585c82e36098f21f5372eeee0cbdff2481d8665485 PR16310_MERGE_lib.rs_20261215.rs | sha256sum -c -)
+          cd "$src"
+          git init -q
+          git config core.hooksPath /dev/null
+          git remote add origin https://github.com/tangency-labs/solidcraft.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          timeout 8m git fetch --no-tags --filter=blob:none origin "$OLD_MAIN" "$NEW_MAIN" "$PR_HEAD" 2>&1 | tee "$out/fetch.log"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git merge-base "$PR_HEAD" "$NEW_MAIN")" = "$OLD_BASE"
+          git merge-base --is-ancestor "$OLD_MAIN" "$NEW_MAIN"
+          test "$(git rev-parse "$NEW_MAIN^{tree}")" = d925b9bd544048d8da31d95a6ec6e0997868dc1d
+          test "$(git rev-parse "$OLD_MAIN^{tree}")" = b0d64e30ade6b9dbaf65d96038e9119d677ac203
+          timeout 5m git switch --detach "$PR_HEAD" 2>&1 | tee "$out/checkout.log"
+          set +e
+          timeout 4m git -c user.name='SolidCraft isolated test' -c user.email=test@invalid.example merge --no-ff --no-commit "$NEW_MAIN" > "$out/merge.log" 2>&1
+          code=$?
+          set -e
+          cat "$out/merge.log"
+          test "$code" = 1
+          test "$(git rev-parse MERGE_HEAD)" = "$NEW_MAIN"
+          lib=crates/ui-egui/src/lib.rs
+          sheet=crates/ui-egui/src/drawing_sheet_page.rs
+          test "$(git diff --name-only --diff-filter=U)" = "$lib"
+          git ls-files -u > "$out/conflict-stages.txt"
+          test "$(git rev-parse ":1:$lib")" = 4cfa32a6573fe40f05279e03bdabdc45570576ed
+          test "$(git rev-parse ":2:$lib")" = 4c175d20a92df699bdd145e59b81bd073733ece7
+          test "$(git rev-parse ":3:$lib")" = 675b3e16f441595dc7694b557baad3d2bd8b1f2e
+          test "$(git rev-parse "$OLD_MAIN:$lib")" = "$(git rev-parse "$NEW_MAIN:$lib")"
+          test "$(git hash-object "$out/input/PR16310_MERGE_lib.rs_20261215.rs")" = 33098fd006fc3a5a51187f38e0608b6b1b61e002
+          cp "$out/input/PR16310_MERGE_lib.rs_20261215.rs" "$lib"
+          git add -- "$lib"
+          test -z "$(git ls-files -u)"
+          git show "$OLD_BASE:$sheet" > "$out/sheet-base.rs"
+          git show "$PR_HEAD:$sheet" > "$out/sheet-pr.rs"
+          git show "$OLD_MAIN:$sheet" > "$out/sheet-old-main.rs"
+          git show "$NEW_MAIN:$sheet" > "$out/sheet-new-main.rs"
+          git merge-file -p "$out/sheet-pr.rs" "$out/sheet-base.rs" "$out/sheet-old-main.rs" > "$out/sheet-old-candidate.rs"
+          test "$(git hash-object "$out/sheet-old-candidate.rs")" = 9a954863c7e7e02138a3bcb11889ee02a700d1a5
+          git merge-file -p "$out/sheet-old-candidate.rs" "$out/sheet-old-main.rs" "$out/sheet-new-main.rs" > "$out/sheet-independent.rs"
+          cmp "$out/sheet-independent.rs" "$sheet"
+          git write-tree > "$out/candidate-tree.txt"
+          candidate=$(cat "$out/candidate-tree.txt")
+          test "$candidate" = 8c4c87224d6cf157e009686bed3cd1db0d34f414
+          git ls-tree -r -z "$NEW_MAIN" > "$out/main-tree.nul"
+          git ls-tree -r -z "$candidate" > "$out/candidate-tree.nul"
+          git diff --cached --check "$NEW_MAIN"
+          git diff --cached --binary "$NEW_MAIN" > "$out/net-pr.patch"
+          git diff --cached --name-only -z "$NEW_MAIN" > "$out/pr-paths.nul"
+          git ls-files -z -- '*.rs' > "$out/rust-paths.nul"
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, re, sys
+          out=pathlib.Path(sys.argv[1]); m=json.loads((out/'input/manifest.json').read_text())
+          def tree(n):
+              return {p.decode():i.decode().split() for i,p in (r.split(b'\t',1) for r in (out/n).read_bytes().split(b'\0') if r)}
+          main,candidate=tree('main-tree.nul'),tree('candidate-tree.nul')
+          changed={p for p in main.keys()|candidate.keys() if main.get(p)!=candidate.get(p)}
+          expected={f['path']:f for f in m['files']}; assert len(expected)==12 and changed==set(expected)
+          assert changed==set(filter(None,(out/'pr-paths.nul').read_bytes().decode().split('\0')))
+          sheet='crates/ui-egui/src/drawing_sheet_page.rs'
+          for p,f in expected.items():
+              assert candidate[p][:2]==[f['mode'],'blob']
+              if p!=sheet: assert candidate[p][2]==f['candidate_blob'],p
+          tests={t['name']:t['path'] for t in m['tests']}; assert len(tests)==30
+          tests['workspace_redo_keeps_model_and_drawing_histories_separate']='crates/ui-egui/src/drawing_workspace.rs'
+          pattern=re.compile(rb'\bfn\s+('+b'|'.join(n.encode() for n in tests)+rb')\s*\(')
+          found={n:[] for n in tests}
+          for p in filter(None,(out/'rust-paths.nul').read_bytes().decode().split('\0')):
+              for match in pattern.finditer(pathlib.Path(p).read_bytes()): found[match.group(1).decode()].append(p)
+          assert found=={n:[p] for n,p in tests.items()},found
+          report={'tree':(out/'candidate-tree.txt').read_text().strip(),'changed_paths':sorted(changed),'unchanged_main_paths':len(set(main)-changed),'identical_previous_pr_blobs':11,'independent_sheet_merge':True,'tests':found,'blobs':{p:candidate[p][2] for p in sorted(changed)}}
+          (out/'integration.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
+          PY
+          git -c user.name='SolidCraft isolated test' -c user.email=test@invalid.example -c commit.gpgsign=false commit -m 'Merge pinned upstream main into PR16310 for isolated verification'
+          test "$(git show -s --format=%P HEAD)" = "$PR_HEAD $NEW_MAIN"
+          test "$(git rev-parse HEAD^{tree})" = "$candidate"
+          git rev-parse HEAD > "$out/candidate-commit.txt"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          rustc -Vv > "$out/rustc.txt"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+          cargo metadata --locked --no-deps --format-version 1 > "$out/metadata.json"
+          python3 -I scripts/ci/affected.py --paths "$out/pr-paths.nul" --metadata "$out/metadata.json" | tee "$out/affected.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$candidate"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' 'PASS: new pinned merge, exact 12 paths, 31 test definitions, format and metadata; no builds or functional execution' > "$out/result.txt"
+      - name: Download and verify accepted IO and rendering evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m6d"
+          cd "$RUNNER_TEMP/pr16310-m5b-source"
+          test ! -e target/ci
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/17052594877/zip' -o "$out/m6-c.zip"
+          python3 -I - "$out" <<'PY'
+          import hashlib,json,pathlib,sys,zipfile
+          out=pathlib.Path(sys.argv[1]); a=out/'m6-c.zip'
+          digest=hashlib.sha256(a.read_bytes()).hexdigest()
+          assert digest=='46afb5d6691824504c1b24486c5bc0d8e52720cd13b993052fb49c814e8e83f7'
+          with zipfile.ZipFile(a) as z:
+              assert z.testzip() is None
+              names=[n for n in z.namelist() if not n.endswith('/')]
+              assert len(names)==len(set(names))==46
+              hashes={}
+              for line in z.read('SHA256SUMS').decode().splitlines():
+                  h,n=line.split('  ',1); n=n.removeprefix('./')
+                  assert n not in hashes and n in names
+                  assert hashlib.sha256(z.read(n)).hexdigest()==h,n
+                  hashes[n]=h
+              assert set(hashes)==set(names)-{'SHA256SUMS'}
+              assert z.read('control-commit.txt').decode().strip()=='5f1596056efee81137e8fdab3e637af2a4132823'
+              assert z.read('candidate-tree.txt')==(out/'candidate-tree.txt').read_bytes()==b'8c4c87224d6cf157e009686bed3cd1db0d34f414\n'
+              assert z.read('integration.json')==(out/'integration.json').read_bytes()
+              assert z.read('rustc.txt')==(out/'rustc.txt').read_bytes()
+              assert z.read('m6c-result.txt').decode().startswith('PASS:')
+              assert 'cargo=0' in z.read('build.exit').decode().splitlines()
+              r=json.loads(z.read('build-summary.json'))
+              assert set(r['targets'])=={'solidcraft_doc','solidcraft_io','solidcraft_render'} and all(r['targets'].values())
+              assert any(not v['fresh'] for v in r['targets']['solidcraft_io'])
+              assert r['total_artifacts']==391 and r['reused_artifacts']==96
+              assert len(z.read('target-sha256.txt').splitlines())>=1487
+              for n in ('target-sha256.txt','build-inputs.sha256','library-sha256.txt'):
+                  (out/('seed-'+n)).write_bytes(z.read(n))
+              (out/'seed-verification.json').write_text(json.dumps({'sha256':digest,'verified':len(hashes)},indent=2)+'\n')
+          PY
+          rm -- "$out/m6-c.zip"
+      - name: Restore exact verified IO and rendering checkpoint
+        id: seed
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        timeout-minutes: 5
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-m5b-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m6c-linux-x64-rust1991-7ac908b2-8c4c8722-v1
+          fail-on-cache-miss: true
+      - name: Verify restored checkpoint and build Engine and Engine App
+        env:
+          CACHE_HIT: ${{ steps.seed.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m6d"
+          cd "$RUNNER_TEMP/pr16310-m5b-source"
+          test "$(git rev-parse HEAD^{tree})" = 8c4c87224d6cf157e009686bed3cd1db0d34f414
+          test "$(git show -s --format=%P HEAD)" = "$PR_HEAD $NEW_MAIN"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$CACHE_HIT" = true
+          find target/ci -type f -print0 | sort -z | xargs -0 sha256sum > "$out/restored-target-sha256.txt"
+          cmp "$out/seed-target-sha256.txt" "$out/restored-target-sha256.txt"
+          sha256sum -c "$out/seed-library-sha256.txt" | tee "$out/seed-library-check.log"
+          sha256sum -c "$out/seed-build-inputs.sha256" | tee "$out/seed-inputs-check.log"
+          sha256sum Cargo.toml Cargo.lock crates/geom/Cargo.toml crates/kernel-solidcore/Cargo.toml crates/doc/Cargo.toml crates/io/Cargo.toml crates/render/Cargo.toml crates/engine/Cargo.toml crates/engine-app/Cargo.toml > "$out/build-inputs.sha256"
+          export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
+          printf '%s\n' 'cargo build --locked -p solidcraft-engine -p solidcraft-engine-app --lib --profile ci --message-format=json-render-diagnostics' > "$out/build-command.txt"
+          printf '%s\n' "$CARGO_BUILD_JOBS" > "$out/cargo-jobs.txt"
+          resource_monitor() {
+            while :; do
+              { date -u +%FT%TZ; free -m; df -h "$PWD"; ps -eo pid,comm,rss,pcpu --sort=-rss | head -n 12 || true; } 2>&1 | tee -a "$out/resources-live.log"
+              sleep 15
+            done
+          }
+          resource_monitor &
+          monitor=$!
+          stop_monitor() { kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true; }
+          trap stop_monitor EXIT
+          start=$SECONDS
+          set +e
+          timeout --signal=TERM --kill-after=20s 45m cargo build --locked -p solidcraft-engine -p solidcraft-engine-app --lib --profile ci --message-format=json-render-diagnostics > "$out/build.stdout.jsonl" 2> >(tee "$out/build.stderr.log" >&2)
+          rc=$?
+          set -e
+          stop_monitor
+          trap - EXIT
+          printf 'cargo=%s\nseconds=%s\n' "$rc" "$((SECONDS-start))" > "$out/build.exit"
+          test "$rc" = 0
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, sys
+          out=pathlib.Path(sys.argv[1]); rows=[json.loads(l) for l in (out/'build.stdout.jsonl').open()]
+          assert [r['success'] for r in rows if r.get('reason')=='build-finished']==[True]
+          artifacts=[r for r in rows if r.get('reason')=='compiler-artifact']
+          results={}
+          for name in ('solidcraft_engine','solidcraft_engine_app'):
+              hits=[r for r in artifacts if r['target']['name']==name and 'lib' in r['target']['kind']]
+              assert hits,name
+              results[name]=hits
+          assert all(any(not r['fresh'] for r in hits) for hits in results.values())
+          foundation=[{'target':r['target']['name'],'fresh':r['fresh'],'features':r.get('features',[])} for r in artifacts if r['target']['name'] in ('solidcraft_geom','solidcraft_kernel_solidcore','solidcraft_doc','solidcraft_io','solidcraft_render') and 'lib' in r['target']['kind']]
+          report={'targets':results,'total_artifacts':len(artifacts),'reused_artifacts':sum(bool(r['fresh']) for r in artifacts),'foundation':foundation}
+          (out/'build-summary.json').write_text(json.dumps(report,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in report.items() if k!='targets'}))
+          PY
+          sha256sum target/ci/libsolidcraft_engine.rlib target/ci/libsolidcraft_engine_app.rlib > "$out/library-sha256.txt"
+          find target/ci -type f -print0 | sort -z | xargs -0 sha256sum > "$out/target-sha256.txt"
+          sha256sum -c "$out/build-inputs.sha256" > "$out/build-inputs-final.log"
+          test "$(git rev-parse HEAD^{tree})" = 8c4c87224d6cf157e009686bed3cd1db0d34f414
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' 'PASS: Engine and Engine App libraries on accepted tree and verified IO and rendering checkpoint; no functional tests' > "$out/m6d-result.txt"
+      - name: Save exact Engine and Engine App checkpoint
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-m5b-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m6d-linux-x64-rust1991-7ac908b2-8c4c8722-v1
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m6d"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr16310-m6-d-results
+          path: ${{ runner.temp }}/pr16310-m6d
+          if-no-files-found: error
+          retention-days: 7
