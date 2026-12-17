@@ -1,0 +1,298 @@
+name: SolidCraft PR16310 M9-D - 31 native Drawing UI function tests
+on:
+  push:
+    branches:
+      - tests/solidcraft-pr16310-m2a
+    paths:
+      - .github/workflows/solidcraft-pr16310-m9-d.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  drawing_ui_functions:
+    if: github.repository == 'Benny1496/solidcraft' && github.ref == 'refs/heads/tests/solidcraft-pr16310-m2a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      OLD_MAIN: 76441fa1f66087b3757a432401cbba0636aa45bd
+      PREVIOUS_PIN: 7ac908b2fd94176b29e79b6a58f7f6aecdb0c88c
+      NEW_MAIN: 25114fc32d1fec8fac40a26bf154117e687a7f2f
+      PR_HEAD: fe58b00c7247201a77b23272ffff9777ecf7627d
+      OLD_BASE: 1f399ea5a863df6ef9842f0137fc7f693d619a3b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/fixtures/pr16310-m1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Reconstruct and verify the new merge without new feature edits
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m9d"
+          src="$RUNNER_TEMP/pr16310-m9a-source"
+          mkdir -p "$out/input" "$src"
+          cp tests/fixtures/pr16310-m1/manifest.json tests/fixtures/pr16310-m1/PR16310_MERGE_lib.rs_20261215.rs "$out/input/"
+          printf '%s\n' "$GITHUB_SHA" > "$out/control-commit.txt"
+          (cd "$out/input"; printf '%s  %s\n' ec9cbe766d3fbf64042d6b09f60fc915bb3607fc91b6e32b63efeacdd5c980dc manifest.json d0c0fb111e35162d7780f3585c82e36098f21f5372eeee0cbdff2481d8665485 PR16310_MERGE_lib.rs_20261215.rs | sha256sum -c -)
+          cd "$src"
+          git init -q
+          git config core.hooksPath /dev/null
+          git remote add origin https://github.com/tangency-labs/solidcraft.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          timeout 8m git fetch --no-tags --filter=blob:none origin "$OLD_MAIN" "$PREVIOUS_PIN" "$NEW_MAIN" "$PR_HEAD" 2>&1 | tee "$out/fetch.log"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git merge-base "$PR_HEAD" "$NEW_MAIN")" = "$OLD_BASE"
+          git merge-base --is-ancestor "$OLD_MAIN" "$NEW_MAIN"
+          git merge-base --is-ancestor "$PREVIOUS_PIN" "$NEW_MAIN"
+          git rev-parse "$NEW_MAIN^{tree}" > "$out/main-tree.txt"
+          test "$(git rev-parse "$OLD_MAIN^{tree}")" = b0d64e30ade6b9dbaf65d96038e9119d677ac203
+          timeout 5m git switch --detach "$PR_HEAD" 2>&1 | tee "$out/checkout.log"
+          set +e
+          timeout 4m git -c user.name='SolidCraft isolated test' -c user.email=test@invalid.example merge --no-ff --no-commit "$NEW_MAIN" > "$out/merge.log" 2>&1
+          code=$?
+          set -e
+          cat "$out/merge.log"
+          test "$code" = 1
+          test "$(git rev-parse MERGE_HEAD)" = "$NEW_MAIN"
+          lib=crates/ui-egui/src/lib.rs
+          sheet=crates/ui-egui/src/drawing_sheet_page.rs
+          test "$(git diff --name-only --diff-filter=U)" = "$lib"
+          git ls-files -u > "$out/conflict-stages.txt"
+          test "$(git rev-parse ":1:$lib")" = 4cfa32a6573fe40f05279e03bdabdc45570576ed
+          test "$(git rev-parse ":2:$lib")" = 4c175d20a92df699bdd145e59b81bd073733ece7
+          test "$(git rev-parse ":3:$lib")" = 6fc4ce9ea6de055b515526c24675a6d2714e417f
+          test "$(git rev-parse "$OLD_MAIN:$lib")" = "$(git rev-parse "$PREVIOUS_PIN:$lib")"
+          test "$(git rev-parse "$PREVIOUS_PIN:$sheet")" = "$(git rev-parse "$NEW_MAIN:$sheet")"
+          test "$(git hash-object "$out/input/PR16310_MERGE_lib.rs_20261215.rs")" = 33098fd006fc3a5a51187f38e0608b6b1b61e002
+          git show "$PREVIOUS_PIN:$lib" > "$out/lib-tested-main.rs"
+          git show "$NEW_MAIN:$lib" > "$out/lib-new-main.rs"
+          git merge-file -p "$out/input/PR16310_MERGE_lib.rs_20261215.rs" "$out/lib-tested-main.rs" "$out/lib-new-main.rs" > "$out/lib-merged.rs"
+          test "$(git hash-object "$out/lib-merged.rs")" = 8c25a97037663686920c5857fa7dafde22c20105
+          cp "$out/lib-merged.rs" "$lib"
+          git add -- "$lib"
+          test -z "$(git ls-files -u)"
+          git show "$OLD_BASE:$sheet" > "$out/sheet-base.rs"
+          git show "$PR_HEAD:$sheet" > "$out/sheet-pr.rs"
+          git show "$OLD_MAIN:$sheet" > "$out/sheet-old-main.rs"
+          git show "$NEW_MAIN:$sheet" > "$out/sheet-new-main.rs"
+          git merge-file -p "$out/sheet-pr.rs" "$out/sheet-base.rs" "$out/sheet-old-main.rs" > "$out/sheet-old-candidate.rs"
+          test "$(git hash-object "$out/sheet-old-candidate.rs")" = 9a954863c7e7e02138a3bcb11889ee02a700d1a5
+          git merge-file -p "$out/sheet-old-candidate.rs" "$out/sheet-old-main.rs" "$out/sheet-new-main.rs" > "$out/sheet-independent.rs"
+          cmp "$out/sheet-independent.rs" "$sheet"
+          git write-tree > "$out/candidate-tree.txt"
+          candidate=$(cat "$out/candidate-tree.txt")
+          git ls-tree -r -z "$NEW_MAIN" > "$out/main-tree.nul"
+          git ls-tree -r -z "$candidate" > "$out/candidate-tree.nul"
+          git diff --cached --check "$NEW_MAIN"
+          git diff --cached --binary "$NEW_MAIN" > "$out/net-pr.patch"
+          git diff --cached --name-only -z "$NEW_MAIN" > "$out/pr-paths.nul"
+          git ls-files -z -- '*.rs' > "$out/rust-paths.nul"
+          python3 -I - "$out" <<'PY'
+          import json, pathlib, re, sys
+          out=pathlib.Path(sys.argv[1]); m=json.loads((out/'input/manifest.json').read_text())
+          def tree(n):
+              return {p.decode():i.decode().split() for i,p in (r.split(b'\t',1) for r in (out/n).read_bytes().split(b'\0') if r)}
+          main,candidate=tree('main-tree.nul'),tree('candidate-tree.nul')
+          changed={p for p in main.keys()|candidate.keys() if main.get(p)!=candidate.get(p)}
+          expected={f['path']:f for f in m['files']}; assert len(expected)==12 and changed==set(expected)
+          assert changed==set(filter(None,(out/'pr-paths.nul').read_bytes().decode().split('\0')))
+          sheet='crates/ui-egui/src/drawing_sheet_page.rs'
+          for p,f in expected.items():
+              assert candidate[p][:2]==[f['mode'],'blob']
+              if p not in {sheet,'crates/ui-egui/src/lib.rs'}: assert candidate[p][2]==f['candidate_blob'],p
+          tests={t['name']:t['path'] for t in m['tests']}; assert len(tests)==30
+          tests['workspace_redo_keeps_model_and_drawing_histories_separate']='crates/ui-egui/src/drawing_workspace.rs'
+          pattern=re.compile(rb'\bfn\s+('+b'|'.join(n.encode() for n in tests)+rb')\s*\(')
+          found={n:[] for n in tests}
+          for p in filter(None,(out/'rust-paths.nul').read_bytes().decode().split('\0')):
+              for match in pattern.finditer(pathlib.Path(p).read_bytes()): found[match.group(1).decode()].append(p)
+          assert found=={n:[p] for n,p in tests.items()},found
+          report={'tree':(out/'candidate-tree.txt').read_text().strip(),'changed_paths':sorted(changed),'unchanged_main_paths':len(set(main)-changed),'previous_fixture_pr_blobs_unchanged':10,'independent_sheet_merge':True,'independent_lib_merge':True,'tests':found,'blobs':{p:candidate[p][2] for p in sorted(changed)}}
+          (out/'integration.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
+          PY
+          git -c user.name='SolidCraft isolated test' -c user.email=test@invalid.example -c commit.gpgsign=false commit -m 'Merge pinned upstream main into PR16310 for isolated verification'
+          test "$(git show -s --format=%P HEAD)" = "$PR_HEAD $NEW_MAIN"
+          test "$(git rev-parse HEAD^{tree})" = "$candidate"
+          git rev-parse HEAD > "$out/candidate-commit.txt"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          rustc -Vv > "$out/rustc.txt"
+          test "$(rustc --version | cut -d' ' -f2)" = 1.99.1
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log"
+          cargo metadata --locked --no-deps --format-version 1 > "$out/metadata.json"
+          python3 -I scripts/ci/affected.py --paths "$out/pr-paths.nul" --metadata "$out/metadata.json" | tee "$out/affected.txt"
+          test "$(git rev-parse HEAD^{tree})" = "$candidate"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' 'PASS: new pinned merge, exact 12 paths, 31 test definitions, format and metadata; no builds or functional execution' > "$out/result.txt"
+      - name: Prepare native software graphics
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m9d"
+          packages=(mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgl1 libegl1 mesa-utils vulkan-tools xvfb xauth zstd libxkbcommon-x11-0)
+          missing=()
+          for p in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -Fxq 'install ok installed'; then missing+=("$p"); fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update 2>&1 | tee "$out/apt-update.log"
+            sudo apt-get install -y --no-install-recommends "${missing[@]}" 2>&1 | tee "$out/apt-install.log"
+          fi
+          dpkg-query -W "${packages[@]}" > "$out/graphics-packages.txt"
+          command -v xvfb-run glxinfo
+      - name: Verify the accepted final executable evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m9d"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/Benny1496/solidcraft/actions/artifacts/17106580656/zip' -o "$out/seed.zip"
+          python3 -I - "$out" <<'PY'
+          import hashlib,json,pathlib,sys,zipfile
+          out=pathlib.Path(sys.argv[1]); archive=out/'seed.zip'
+          with archive.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+          assert digest=='fe0e70eff5c16bc3889aa5f6249fb37e247731cec0d52b31cdfbd670a935b2a7'
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              files=[n for n in z.namelist() if not n.endswith('/')]
+              assert len(files)==len(set(files))
+              hashes={}
+              for line in z.read('SHA256SUMS').decode().splitlines():
+                  h,n=line.split('  ',1); n=n.removeprefix('./')
+                  assert n not in hashes and n in files
+                  assert hashlib.sha256(z.read(n)).hexdigest()==h,n
+                  hashes[n]=h
+              assert set(hashes)==set(files)-{'SHA256SUMS'}
+              assert z.read('control-commit.txt').decode().strip()=='bc5165a4c61c38c2d648cb6bf5e0b98d3ec5ea96'
+              assert z.read('candidate-tree.txt')==(out/'candidate-tree.txt').read_bytes()==b'47a258df6917e5c3ad9f48a75a47c4049da8f791\n'
+              for n in ('integration.json','rustc.txt'):
+                  assert z.read(n)==(out/n).read_bytes(),n
+              result=json.loads(z.read('slice-result.json'))
+              assert result['state']=='executable_built' and result['artifacts']>0
+              assert {'cargo=0','sliced=0'} <= set(z.read('build.exit').decode().splitlines())
+              for n in ('target-sha256.txt','build-inputs.sha256','ui-test-program.json','ui-test-program.sha256'):
+                  (out/('seed-'+n)).write_bytes(z.read(n))
+              (out/'seed-verification.json').write_text(json.dumps({'artifact':17106580656,'sha256':digest,'verified':len(hashes)})+'\n')
+          PY
+          rm -- "$out/seed.zip"
+      - name: Restore exact verified test executable checkpoint
+        id: seed
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        timeout-minutes: 10
+        with:
+          path: |
+            ${{ runner.temp }}/pr16310-m9a-source/target/ci
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pr16310-m9bfinal-25114fc3-47a258df-rust1991-v1
+          fail-on-cache-miss: true
+      - name: Run 31 exact native function tests without rebuilding
+        env:
+          CACHE_HIT: ${{ steps.seed.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m9d"
+          cd "$RUNNER_TEMP/pr16310-m9a-source"
+          test "$CACHE_HIT" = true
+          find target/ci -type f -print0 | sort -z | xargs -0 sha256sum > "$out/restored-target-sha256.txt"
+          cmp "$out/seed-target-sha256.txt" "$out/restored-target-sha256.txt"
+          sha256sum -c "$out/seed-build-inputs.sha256" > "$out/input-check.log"
+          sha256sum -c "$out/seed-ui-test-program.sha256" > "$out/program-check.log"
+          export SOLIDCRAFT_GPU=software SOLIDCRAFT_REQUIRE_GPU=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe RUST_MIN_STACK=8388608
+          free -h > "$out/resources-before.txt"
+          df -h >> "$out/resources-before.txt"
+          timeout 60s xvfb-run -a glxinfo -B > "$out/graphics.log" 2>&1
+          grep -i llvmpipe "$out/graphics.log"
+          cat > "$out/run-m3.py" <<'PYTEST'
+          import hashlib,json,pathlib,re,subprocess,sys,time,xml.etree.ElementTree as ET
+          out=pathlib.Path(sys.argv[1]);root=pathlib.Path.cwd();cwd=root/'crates/ui-egui'
+          p=json.loads((out/'seed-ui-test-program.json').read_text())
+          assert re.fullmatch(r'target/ci/deps/solidcraft_ui_egui-[a-f0-9]+',p['path'])
+          binary=root/p['path']
+          assert binary.stat().st_size==p['bytes'] and hashlib.file_digest(binary.open('rb'),'sha256').hexdigest()==p['sha256']
+          rows=json.loads((out/'input/manifest.json').read_text())['tests']
+          assert len(rows)==len({r['name'] for r in rows})==30
+          rows=rows+[{'path':'crates/ui-egui/src/drawing_workspace.rs','name':'workspace_redo_keeps_model_and_drawing_histories_separate'}]
+          special={
+              'w23a_deleted_bore_is_reported_by_real_engine_and_ui_adapter':'w23a_engine_integration_tests',
+              'attention_check_drawing_button_reports_findings_without_editing':'repair_through_the_browser',
+              'repair_lost_bore_through_visible_buttons_review_confirm_and_undo':'repair_through_the_browser',
+          }
+          assert set(special)<={r['name'] for r in rows}
+          expected=[pathlib.Path(r['path']).stem+'::'+special.get(r['name'],'tests')+'::'+r['name'] for r in rows]
+          assert len(expected)==len(set(expected))==31
+          assert {n.split('::')[0]:sum(x.startswith(n.split('::')[0]+'::') for x in expected) for n in expected}=={'drawing_attention_card':4,'drawing_dimension_repair':4,'drawing_dimension_status':4,'drawing_repair_ui':9,'drawing_status_controller':3,'drawing_status_engine':2,'drawing_workspace':5}
+          (out/'expected-tests.txt').write_text('\n'.join(expected)+'\n')
+          with (out/'test-list.txt').open('wb') as f:
+              rc=subprocess.run(['timeout','--kill-after=5s','60s',str(binary),'--list','--format','terse'],cwd=cwd,stdout=f,stderr=subprocess.STDOUT).returncode
+          (out/'test-list.exit').write_text(str(rc)+'\n');assert rc==0
+          available=[l[:-6] for l in (out/'test-list.txt').read_text(errors='replace').splitlines() if l.endswith(': test')]
+          identity_checks=[{'expected':name,'matches':[x for x in available if x.split('::')[-1]==name.split('::')[-1]]} for name in expected]
+          (out/'test-identity-checks.json').write_text(json.dumps(identity_checks,indent=2)+'\n')
+          mismatches=[r for r in identity_checks if r['matches']!=[r['expected']]]
+          if mismatches:print(json.dumps(mismatches,indent=2),flush=True)
+          assert not mismatches,mismatches
+          print(f'PASS: 31 exact test identities in {len(available)} harness tests',flush=True)
+          logs=out/'cases';logs.mkdir();suite=ET.Element('testsuite',name='pr16310-m9d');results=[]
+          def clean(s):return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]','\ufffd',s)
+          def save():
+              suite.attrib.update(tests=str(len(results)),failures=str(sum(r['status']=='FAIL' for r in results)),errors=str(sum(r['status']=='ERROR' for r in results)),skipped='0',time=f'{sum(r["seconds"] for r in results):.3f}')
+              tmp=out/'junit.tmp';ET.ElementTree(suite).write(tmp,encoding='utf-8',xml_declaration=True);tmp.replace(out/'junit.xml')
+              (out/'case-results.json').write_text(json.dumps(results,indent=2)+'\n')
+          save();start=time.monotonic()
+          for i,name in enumerate(expected,1):
+              t=time.monotonic();path=logs/f'{i:02d}.log';rc=None;error=None
+              remaining=2100-(t-start)
+              if remaining<1:
+                  error='overall function safety budget exhausted';path.write_text(error+'\n')
+              else:
+                  try:
+                      with path.open('wb') as f:
+                          rc=subprocess.run(['timeout','--kill-after=10s',str(min(180,max(1,int(remaining))))+'s',str(binary),'--exact',name,'--nocapture','--test-threads=1'],cwd=cwd,stdout=f,stderr=subprocess.STDOUT).returncode
+                  except OSError as exc:
+                      error=str(exc);path.write_text(error+'\n')
+              elapsed=time.monotonic()-t;raw=path.read_text(errors='replace')
+              ok=error is None and rc==0 and f'test {name} ...' in raw and len(re.findall(r'^test result: ok\. 1 passed; 0 failed; 0 ignored;',raw,re.M))==1
+              status='PASS' if ok else 'ERROR' if error else 'FAIL'
+              results.append({'index':i,'name':name,'group':name.split('::')[0],'exit':rc,'status':status,'seconds':elapsed})
+              case=ET.SubElement(suite,'testcase',name=name,classname=name.split('::')[0],time=f'{elapsed:.3f}')
+              ET.SubElement(case,'system-out').text=clean(raw)
+              if not ok:ET.SubElement(case,'error' if error else 'failure',message=error or 'exact test did not pass').text=clean(raw)
+              save();print(f'[{i}/31] {status} {name} ({elapsed:.3f}s, exit={rc})',flush=True)
+              if not ok:print(raw,flush=True)
+          passed=sum(r['status']=='PASS' for r in results)
+          (out/'test-result.txt').write_text(f'{passed}/31 passed; {31-passed} nonpassing\n')
+          print((out/'test-result.txt').read_text(),flush=True)
+          assert len(results)==31 and passed==31
+          PYTEST
+          rc=0
+          xvfb-run -a python3 -I -u "$out/run-m3.py" "$out" > "$out/test.log" 2>&1 || rc=$?
+          printf 'function=%s\n' "$rc" > "$out/function.exit"
+          cat "$out/test.log"
+          sha256sum -c "$out/seed-ui-test-program.sha256" > "$out/post-test-program.log"
+          find target/ci -type f -print0 | sort -z | xargs -0 sha256sum > "$out/final-target-sha256.txt"
+          cmp "$out/seed-target-sha256.txt" "$out/final-target-sha256.txt"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$(git rev-parse HEAD^{tree})" = 47a258df6917e5c3ad9f48a75a47c4049da8f791
+          test "$rc" = 0
+          grep -Fx '31/31 passed; 0 nonpassing' "$out/test-result.txt"
+          printf '%s\n' 'PASS: 31 exact native Drawing UI function tests' > "$out/m9d-result.txt"
+      - name: Seal evidence
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pr16310-m9d"
+          mkdir -p "$out"
+          cd "$out"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && !cancelled()
+        with:
+          name: pr16310-m9d-results
+          path: ${{ runner.temp }}/pr16310-m9d
+          if-no-files-found: error
+          retention-days: 7
